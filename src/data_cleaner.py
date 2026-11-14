@@ -12,8 +12,11 @@ SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 def clean_sequences(
     records: list[dict[str, Any]],
+    min_opcode_length: int = 0,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Validate method records and report every removed record with its reason."""
+    """Validate method records, optionally filter short methods, and report removals."""
+    if min_opcode_length < 0:
+        raise ValueError("min_opcode_length must be non-negative")
     # Phát hiện xung đột nhãn theo hash trước để loại nhất quán mọi method của APK đó.
     labels_by_sha: dict[str, set[str]] = defaultdict(set)
     for record in records:
@@ -28,7 +31,7 @@ def clean_sequences(
     # Chỉ giữ method có định danh và Opcode hợp lệ; mọi lý do loại đều được lưu.
     cleaned: list[dict[str, Any]] = []
     removed: list[dict[str, str]] = []
-    seen_methods: set[tuple[str, str]] = set()
+    seen_methods: set[tuple[str, str, str]] = set()
     for record in records:
         sha256 = str(record.get("apk_sha256", "")).lower()
         reason = ""
@@ -46,18 +49,21 @@ def clean_sequences(
             opcodes = normalize_sequence(record["opcodes"])
             if not opcodes:
                 reason = "empty_opcode_sequence"
+            elif len(opcodes) < min_opcode_length:
+                reason = "short_opcode_sequence"
             else:
                 method_id = str(record.get("method_id", "")).strip()
+                dex_name = str(record.get("dex_name", ""))
                 if not method_id:
                     reason = "missing_method_id"
-                elif (sha256, method_id) in seen_methods:
+                elif (sha256, dex_name, method_id) in seen_methods:
                     reason = "duplicate_method_record"
                 else:
                     cleaned_record = dict(record)
                     cleaned_record["apk_sha256"] = sha256
                     cleaned_record["opcodes"] = opcodes
                     cleaned_record["opcode_count"] = len(opcodes)
-                    seen_methods.add((sha256, method_id))
+                    seen_methods.add((sha256, dex_name, method_id))
                     cleaned.append(cleaned_record)
         if reason:
             removed.append(
@@ -66,7 +72,7 @@ def clean_sequences(
                     "apk_sha256": sha256,
                     "method_id": str(record.get("method_id", "")),
                     "reason": reason,
-                    "detail": str(record.get("method_error", "")),
+                    "detail": str(record.get("method_error") or record.get("error", "")),
                 }
             )
     return cleaned, removed

@@ -244,9 +244,6 @@ class DeepLearningFeatureTests(unittest.TestCase):
                 k=2,
                 max_sequence_length=3,
                 windowing=True,
-                models=("svm",),
-                cv_splits=2,
-                cv_repeats=1,
             )
             output_dir = root / "output"
             self.assertEqual(result["extract"]["discovered_apks"], 12)
@@ -254,12 +251,20 @@ class DeepLearningFeatureTests(unittest.TestCase):
                 output_dir / "ml" / "X_train_ml.npz",
                 output_dir / "dl" / "X_train_dl.npy",
                 output_dir / "project_summary.json",
-                output_dir / "evaluation" / "final_test_metrics.json",
             ):
                 self.assertTrue(path.is_file())
             summary = json.loads((output_dir / "project_summary.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["split_apk_label_counts"], {"malware": 6, "benign": 6})
             self.assertEqual(summary["deep_learning_sequences"]["vocabulary_size"], 6)
+            self.assertFalse((output_dir / "evaluation").exists())
+            quality = json.loads(
+                (root / "processed" / "data_quality_report.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertTrue(quality["sha256_overlap_free"])
+            self.assertEqual(quality["ml_fit_splits"], ["train"])
+            self.assertEqual(quality["dl_vocabulary_fit_splits"], ["train"])
 
 
 if __name__ == "__main__":

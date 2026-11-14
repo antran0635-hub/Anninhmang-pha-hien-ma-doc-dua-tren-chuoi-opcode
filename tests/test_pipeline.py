@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from src.data_cleaner import clean_sequences
 from src.dataset_splitter import split_apks
 from src.opcode_extractor import extract_apk
 from main import run_pipeline
+from pipeline import _write_data_quality_report
 
 
 def _record(path: Path, label: str = "malware", sha256: str = "a" * 64) -> ApkRecord:
@@ -56,6 +58,11 @@ class _Method:
         return _Code(self.opcodes) if self.opcodes is not None else None
 
 
+class _BrokenMethod(_Method):
+    def get_code(self) -> _Code:
+        raise ValueError("fixture method error")
+
+
 class _Class:
     def __init__(self, name: str, methods: list[_Method]) -> None:
         self.name = name
@@ -77,6 +84,40 @@ class _Dex:
 
 
 class OpcodePipelineTests(unittest.TestCase):
+    def test_quality_report_flags_hash_and_package_split_overlap(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            output = root / "output"
+            processed = root / "processed"
+            output.mkdir()
+            for split_name in ("train", "validation", "test"):
+                with (output / f"{split_name}.csv").open(
+                    "w", encoding="utf-8", newline=""
+                ) as csv_file:
+                    writer = csv.DictWriter(
+                        csv_file,
+                        fieldnames=["apk_sha256", "label", "package_name"],
+                    )
+                    writer.writeheader()
+                    if split_name in {"train", "validation"}:
+                        writer.writerow(
+                            {
+                                "apk_sha256": "f" * 64,
+                                "label": "malware",
+                                "package_name": "com.example.shared",
+                            }
+                        )
+            (output / "extraction_report.csv").write_text(
+                "apk_sha256,label,status\n", encoding="utf-8"
+            )
+
+            report = _write_data_quality_report(output, processed)
+
+            self.assertFalse(report["sha256_overlap_free"])
+            self.assertEqual(len(report["package_names_in_multiple_splits"]), 1)
+            self.assertFalse(report["leakage_check_passed"])
+            self.assertEqual(report["leakage_check_status"], "failed")
+
     def test_extracts_order_and_keeps_methods_and_multidex_separate(self) -> None:
         dex_one = _Dex([_Class("Lfirst;", [_Method("one", ["const/4", "return-void"])])])
         dex_two = _Dex([_Class("Lsecond;", [_Method("two", ["invoke-virtual", "return-void"])])])
@@ -98,6 +139,32 @@ class OpcodePipelineTests(unittest.TestCase):
         result = extract_apk(_record(Path("empty.apk")), parser=lambda _: (None, dex, None))
         self.assertEqual(result.status, "empty_sequences")
         self.assertEqual(result.sequences[0].extraction_status, "no_code")
+
+    def test_extract_keeps_dex_identity_and_method_error(self) -> None:
+        dex_one = _Dex(
+            [
+                _Class(
+                    "Lfixture;",
+                    [
+                        _BrokenMethod("broken", []),
+                        _Method("short", ["const/4"]),
+                    ],
+                )
+            ]
+        )
+        dex_two = _Dex(
+            [_Class("Lfixture;", [_Method("long", ["return-void"] * 15)])]
+        )
+        result = extract_apk(
+            _record(Path("sample.apk")),
+            parser=lambda _: (None, [dex_one, dex_two], None),
+        )
+
+        self.assertEqual(result.status, "partial")
+        self.assertEqual(result.sequences[0].error, "ValueError: fixture method error")
+        self.assertEqual(result.sequences[0].dex_name, "classes.dex")
+        self.assertEqual(result.sequences[2].dex_name, "classes2.dex")
+        self.assertEqual(result.sequences[2].dex_index, 2)
 
     def test_manager_reports_invalid_archive_and_hashes_duplicate_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -144,6 +211,36 @@ class OpcodePipelineTests(unittest.TestCase):
                 "invalid_label",
             },
         )
+
+    def test_cleaner_filters_short_methods_and_preserves_method_error_details(self) -> None:
+        base = {
+            "apk_name": "sample.apk",
+            "apk_sha256": "e" * 64,
+            "label": "malware",
+            "method_id": "Lsample;->run()V",
+            "dex_name": "classes.dex",
+        }
+        short = dict(base, opcodes=["const/4"] * 14, extraction_status="extracted")
+        long = dict(
+            base,
+            method_id="Lsample;->long()V",
+            opcodes=["return-void"] * 15,
+            extraction_status="extracted",
+        )
+        broken = dict(
+            base,
+            method_id="Lsample;->broken()V",
+            opcodes=[],
+            extraction_status="method_error",
+            method_error="ValueError: broken",
+        )
+
+        kept, removed = clean_sequences([short, long, broken], min_opcode_length=15)
+
+        self.assertEqual([row["method_id"] for row in kept], ["Lsample;->long()V"])
+        removed_by_reason = {row["reason"]: row for row in removed}
+        self.assertEqual(removed_by_reason["short_opcode_sequence"]["apk_name"], "sample.apk")
+        self.assertEqual(removed_by_reason["method_error"]["detail"], "ValueError: broken")
 
     def test_split_is_deterministic_unique_and_keeps_apk_rows_atomic(self) -> None:
         records = [
@@ -193,6 +290,30 @@ class OpcodePipelineTests(unittest.TestCase):
                              "validation.csv", "test.csv"):
                 self.assertTrue((output / filename).is_file())
             self.assertTrue((root / "reports" / "figures" / "opcode_frequency.png").is_file())
+            self.assertTrue((output / "opcode_sequences_raw.jsonl").is_file())
+            self.assertTrue((output / "opcode_sequences_all.jsonl").is_file())
+            self.assertTrue((output / "opcode_sequences_filtered.jsonl").is_file())
+            self.assertTrue((output / "filter_comparison.csv").is_file())
+            self.assertTrue((output / "package_split_warnings.csv").is_file())
+
+            filtered_result = run_pipeline(
+                raw_data_dir=raw,
+                output_dir=output,
+                processed_dir=root / "data" / "processed",
+                reports_dir=root / "reports",
+                parser=lambda _: (None, [dex], None),
+                filter_short_methods=True,
+                min_opcode_length=3,
+            )
+            raw_rows = (output / "opcode_sequences_raw.jsonl").read_text(
+                encoding="utf-8"
+            ).splitlines()
+            active_rows = (output / "opcode_sequences.jsonl").read_text(
+                encoding="utf-8"
+            ).splitlines()
+            self.assertEqual(len(raw_rows), 4)
+            self.assertEqual(active_rows, [])
+            self.assertEqual(filtered_result["clean_method_sequences"], 0)
 
 
 if __name__ == "__main__":

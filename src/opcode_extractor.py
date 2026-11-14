@@ -17,6 +17,8 @@ class MethodSequence:
     opcodes: list[str]
     extraction_status: str
     error: str = ""
+    dex_name: str = ""
+    dex_index: int = 0
 
 
 # Kết quả tổng hợp của một APK, bao gồm cả trạng thái và lỗi phân tích.
@@ -28,6 +30,7 @@ class ExtractionResult:
     opcode_count: int = 0
     sequences: list[MethodSequence] = field(default_factory=list)
     error: str = ""
+    package_name: str = ""
 
 
 # Tạo parser Androguard tại thời điểm chạy để các kiểm thử có thể thay parser.
@@ -57,6 +60,14 @@ def extract_apk(
         if not isinstance(parsed, tuple) or len(parsed) < 2:
             raise ValueError("Androguard parser returned an unexpected result")
         dex_objects = parsed[1]
+        apk_object = parsed[0]
+        package_getter = getattr(apk_object, "get_package", None)
+        package_name = (str(package_getter() or "") if callable(package_getter) else "")
+        dex_name_getter = getattr(apk_object, "get_dex_names", None)
+        dex_names_value = dex_name_getter() if callable(dex_name_getter) else ()
+        parsed_dex_names = (
+            tuple(str(name) for name in (dex_names_value or ()))
+        )
         if dex_objects is None:
             dex_list: list[Any] = []
         elif isinstance(dex_objects, (list, tuple)):
@@ -71,21 +82,40 @@ def extract_apk(
         method_count = 0
         sequences: list[MethodSequence] = []
         method_errors = 0
-        for dex in dex_list:
+        for dex_index, dex in enumerate(dex_list, start=1):
+            dex_name = (
+                parsed_dex_names[dex_index - 1]
+                if dex_index <= len(parsed_dex_names)
+                else record.dex_names[dex_index - 1]
+                if dex_index <= len(record.dex_names)
+                else "classes.dex"
+                if dex_index == 1
+                else f"classes{dex_index}.dex"
+            )
             for class_def in dex.get_classes():
                 class_count += 1
                 class_name = str(class_def.get_name())
-                for method in class_def.get_methods():
+                for method_index, method in enumerate(class_def.get_methods()):
                     method_count += 1
-                    method_name = str(method.get_name())
-                    descriptor = _method_descriptor(method)
-                    method_id = f"{class_name}->{method_name}{descriptor}"
+                    method_name = "<unknown>"
+                    descriptor = ""
+                    method_id = f"{class_name}-><method-{method_index}>"
                     try:
+                        method_name = str(method.get_name())
+                        descriptor = _method_descriptor(method)
+                        method_id = f"{class_name}->{method_name}{descriptor}"
                         code = method.get_code()
                         if code is None:
                             sequences.append(
                                 MethodSequence(
-                                    class_name, method_name, descriptor, method_id, [], "no_code"
+                                    class_name,
+                                    method_name,
+                                    descriptor,
+                                    method_id,
+                                    [],
+                                    "no_code",
+                                    dex_name=dex_name,
+                                    dex_index=dex_index,
                                 )
                             )
                             continue
@@ -99,6 +129,8 @@ def extract_apk(
                                 method_id,
                                 opcodes,
                                 "extracted" if opcodes else "empty",
+                                dex_name=dex_name,
+                                dex_index=dex_index,
                             )
                         )
                     except Exception as error:
@@ -112,6 +144,8 @@ def extract_apk(
                                 [],
                                 "method_error",
                                 f"{type(error).__name__}: {error}",
+                                dex_name=dex_name,
+                                dex_index=dex_index,
                             )
                         )
 
@@ -132,6 +166,7 @@ def extract_apk(
             opcode_count=opcode_count,
             sequences=sequences,
             error=f"{method_errors} method(s) could not be analyzed" if method_errors else "",
+            package_name=package_name,
         )
     except Exception as error:
         return ExtractionResult(status="parse_error", error=f"{type(error).__name__}: {error}")

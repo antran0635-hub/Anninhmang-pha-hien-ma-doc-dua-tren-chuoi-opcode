@@ -6,11 +6,17 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from config import OUTPUT_DATA_DIR, PROCESSED_DATA_DIR, RAW_DATA_DIR, REPORTS_DIR
+from config import (
+    FILTER_SHORT_METHODS,
+    MIN_OPCODE_LENGTH,
+    OUTPUT_DATA_DIR,
+    PROCESSED_DATA_DIR,
+    RAW_DATA_DIR,
+    REPORTS_DIR,
+)
 from main import run_pipeline as run_extraction_pipeline
 from src.dl_feature_pipeline import run_dl_feature_pipeline
 from src.ml_feature_pipeline import run_feature_pipeline
-from src.model_evaluation import DEFAULT_MODELS, run_model_stability_evaluation
 from src.tfidf_processor import parse_document_frequency
 
 
@@ -21,12 +27,140 @@ def _read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(csv_file))
 
 
+def _write_data_quality_report(output_dir: Path, processed_dir: Path) -> dict[str, Any]:
+    split_hashes: dict[str, set[str]] = {}
+    split_label_counts: dict[str, dict[str, int]] = {}
+    package_locations: dict[str, set[str]] = {}
+    for split_name in ("train", "validation", "test"):
+        rows = _read_csv(output_dir / f"{split_name}.csv")
+        split_hashes[split_name] = {
+            row.get("apk_sha256", "").strip().lower()
+            for row in rows
+            if row.get("apk_sha256", "").strip()
+        }
+        counts = {
+            label: sum(row.get("label", "").lower() == label for row in rows)
+            for label in ("benign", "malware")
+        }
+        split_label_counts[split_name] = {
+            **counts,
+            "total": len(rows),
+            "malware_to_benign_ratio": (
+                counts["malware"] / counts["benign"] if counts["benign"] else None
+            ),
+        }
+        for row in rows:
+            package_name = row.get("package_name", "").strip()
+            if package_name:
+                package_locations.setdefault(package_name, set()).add(split_name)
+
+    overlaps = {
+        f"{left}:{right}": sorted(split_hashes[left] & split_hashes[right])
+        for index, left in enumerate(("train", "validation", "test"))
+        for right in ("train", "validation", "test")[index + 1 :]
+    }
+    extraction_rows = _read_csv(output_dir / "extraction_report.csv")
+    labels_by_hash: dict[str, set[str]] = {}
+    for row in extraction_rows:
+        sha256 = row.get("apk_sha256", "").strip().lower()
+        label = row.get("label", "").strip().lower()
+        if sha256 and label:
+            labels_by_hash.setdefault(sha256, set()).add(label)
+    conflicting_label_hashes = sorted(
+        sha256 for sha256, labels in labels_by_hash.items() if len(labels) > 1
+    )
+    raw_method_rows = 0
+    method_errors = 0
+    raw_path = output_dir / "opcode_sequences_raw.jsonl"
+    if raw_path.exists():
+        with raw_path.open("r", encoding="utf-8") as jsonl_file:
+            for line in jsonl_file:
+                if line.strip():
+                    raw_method_rows += 1
+                    method_errors += int(
+                        json.loads(line).get("extraction_status") == "method_error"
+                    )
+
+    ml_config_path = output_dir / "ml" / "feature_config.json"
+    dl_config_path = output_dir / "dl" / "sequence_config.json"
+    ml_config = json.loads(ml_config_path.read_text(encoding="utf-8")) if ml_config_path.exists() else {}
+    dl_config = json.loads(dl_config_path.read_text(encoding="utf-8")) if dl_config_path.exists() else {}
+    ml_fit_splits = ml_config.get("fit_on", [])
+    ml_transform_only_splits = ml_config.get("transform_only", [])
+    dl_fit_splits = dl_config.get("vocabulary_fit_on", [])
+    package_overlap_rows = [
+        {"package_name": package, "splits": sorted(splits)}
+        for package, splits in sorted(package_locations.items())
+        if len(splits) > 1
+    ]
+    leakage_issues = []
+    if any(overlaps.values()):
+        leakage_issues.append("SHA-256 appears in multiple data splits")
+    if conflicting_label_hashes:
+        leakage_issues.append("Conflicting labels exist for a shared SHA-256")
+    if package_overlap_rows:
+        leakage_issues.append("Package name appears in multiple data splits")
+    if ml_config and ml_fit_splits != ["train"]:
+        leakage_issues.append("ML feature fitting is not declared Training-only")
+    if ml_config and ml_transform_only_splits != ["validation", "test"]:
+        leakage_issues.append("ML Validation/Testing transforms are not declared")
+    if dl_config and dl_fit_splits != ["train"]:
+        leakage_issues.append("DL vocabulary is not declared Training-only")
+    report = {
+        "apk_count": len(extraction_rows),
+        "apk_status_counts": {
+            status: sum(row.get("status") == status for row in extraction_rows)
+            for status in sorted({row.get("status", "") for row in extraction_rows})
+        },
+        "duplicate_apk_count": sum(
+            row.get("status") == "duplicate_sha256" for row in extraction_rows
+        ),
+        "missing_dex_apk_count": sum(
+            row.get("status") == "no_dex" for row in extraction_rows
+        ),
+        "failed_apk_count": sum(
+            row.get("status")
+            not in {"success", "partial", "duplicate_sha256", "label_conflict"}
+            for row in extraction_rows
+        ),
+        "raw_method_record_count": raw_method_rows,
+        "method_error_count": method_errors,
+        "split_label_counts": split_label_counts,
+        "sha256_overlap_by_split_pair": overlaps,
+        "sha256_overlap_free": not any(overlaps.values()),
+        "conflicting_label_hash_count": len(conflicting_label_hashes),
+        "conflicting_label_hashes": conflicting_label_hashes,
+        "package_names_in_multiple_splits": package_overlap_rows,
+        "ml_fit_splits": ml_fit_splits,
+        "ml_transform_only_splits": ml_transform_only_splits,
+        "dl_vocabulary_fit_splits": dl_fit_splits,
+        "leakage_issues": leakage_issues,
+        "leakage_check_passed": (
+            not leakage_issues if ml_config or dl_config else None
+        ),
+        "leakage_check_status": (
+            "failed"
+            if leakage_issues
+            else "passed"
+            if ml_config or dl_config
+            else "not_run_no_feature_outputs"
+        ),
+        "discovered_apk_file_count": len(extraction_rows),
+        "note": (
+            "Fixtures used by unit tests are temporary and are not project experiment data."
+        ),
+    }
+    processed_dir.mkdir(parents=True, exist_ok=True)
+    with (processed_dir / "data_quality_report.json").open("w", encoding="utf-8") as file:
+        json.dump(report, file, ensure_ascii=False, indent=2)
+    return report
+
+
 def write_project_summary(
     output_dir: Path,
     processed_dir: Path | None = None,
     include_ml: bool = True,
     include_dl: bool = True,
-    include_evaluation: bool = True,
 ) -> Path:
     """Gộp các số liệu đã có thành báo cáo; không tự sinh kết quả khi thiếu dữ liệu."""
     summary: dict[str, Any] = {}
@@ -109,12 +243,9 @@ def write_project_summary(
             ],
         }
 
-    evaluation_path = output_dir / "evaluation" / "final_test_metrics.json"
-    if include_evaluation and evaluation_path.exists():
-        summary["model_evaluation"] = json.loads(
-            evaluation_path.read_text(encoding="utf-8")
-        )
-
+    summary["data_quality"] = _write_data_quality_report(
+        output_dir, processed_dir or output_dir.parent / "processed"
+    )
     summary_path = output_dir / "project_summary.json"
     output_dir.mkdir(parents=True, exist_ok=True)
     with summary_path.open("w", encoding="utf-8") as json_file:
@@ -139,16 +270,15 @@ def run_project_pipeline(
     length_percentile: float = 95.0,
     windowing: bool = False,
     truncation: str = "head",
-    models: tuple[str, ...] = DEFAULT_MODELS,
-    cv_splits: int = 5,
-    cv_repeats: int = 3,
+    filter_short_methods: bool | None = None,
+    min_opcode_length: int | None = None,
 ) -> dict[str, Any]:
-    """Chạy riêng từng giai đoạn hoặc lần lượt trích xuất, ML và DL."""
-    if stage not in {"extract", "ml", "dl", "evaluate", "all"}:
-        raise ValueError("stage phải là extract, ml, dl, evaluate hoặc all")
+    """Run extraction and ML/DL feature engineering; no classifier training."""
+    if stage not in {"extract", "ml", "dl", "all"}:
+        raise ValueError("stage phải là extract, ml, dl hoặc all")
 
     result: dict[str, Any] = {}
-    stages = ("extract", "ml", "dl", "evaluate") if stage == "all" else (stage,)
+    stages = ("extract", "ml", "dl") if stage == "all" else (stage,)
     for current_stage in stages:
         if current_stage == "extract":
             result[current_stage] = run_extraction_pipeline(
@@ -158,6 +288,16 @@ def run_project_pipeline(
                 reports_dir=reports_dir,
                 metadata_csv=metadata_csv,
                 parser=parser,
+                filter_short_methods=(
+                    FILTER_SHORT_METHODS
+                    if filter_short_methods is None
+                    else filter_short_methods
+                ),
+                min_opcode_length=(
+                    MIN_OPCODE_LENGTH
+                    if min_opcode_length is None
+                    else min_opcode_length
+                ),
             )
         elif current_stage == "ml":
             result[current_stage] = run_feature_pipeline(
@@ -179,20 +319,11 @@ def run_project_pipeline(
                 windowing=windowing,
                 truncation=truncation,
             )
-        else:
-            result[current_stage] = run_model_stability_evaluation(
-                output_dir=output_dir,
-                evaluation_dir=output_dir / "evaluation",
-                models=models,
-                cv_splits=cv_splits,
-                cv_repeats=cv_repeats,
-            )
     result["summary_path"] = write_project_summary(
         output_dir,
         processed_dir,
         include_ml=stage in {"ml", "all"},
         include_dl=stage in {"dl", "all"},
-        include_evaluation=stage in {"evaluate", "all"},
     )
     return result
 
@@ -202,7 +333,7 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Opcode malware data preparation pipeline")
     parser.add_argument(
         "--stage",
-        choices=("extract", "ml", "dl", "evaluate", "all"),
+        choices=("extract", "ml", "dl", "all"),
         default="extract",
     )
     parser.add_argument("--raw-data-dir", type=Path, default=RAW_DATA_DIR)
@@ -220,13 +351,19 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--windowing", action="store_true")
     parser.add_argument("--truncation", choices=("head", "tail"), default="head")
     parser.add_argument(
-        "--models",
-        nargs="+",
-        choices=("random_forest", "svm", "xgboost"),
-        default=list(DEFAULT_MODELS),
+        "--filter-short-methods",
+        action="store_true",
+        default=None,
+        help="Chỉ giữ method có ít nhất min-opcode-length Opcode",
     )
-    parser.add_argument("--cv-splits", type=int, default=5)
-    parser.add_argument("--cv-repeats", type=int, default=3)
+    parser.add_argument(
+        "--keep-all-methods",
+        action="store_false",
+        dest="filter_short_methods",
+        help="Giữ mọi method không rỗng (ghi đè cấu hình)",
+    )
+    parser.set_defaults(filter_short_methods=None)
+    parser.add_argument("--min-opcode-length", type=int, default=MIN_OPCODE_LENGTH)
     return parser.parse_args()
 
 
@@ -248,9 +385,8 @@ def main() -> None:
         length_percentile=arguments.length_percentile,
         windowing=arguments.windowing,
         truncation=arguments.truncation,
-        models=tuple(arguments.models),
-        cv_splits=arguments.cv_splits,
-        cv_repeats=arguments.cv_repeats,
+        filter_short_methods=arguments.filter_short_methods,
+        min_opcode_length=arguments.min_opcode_length,
     )
     print(json.dumps({key: str(value) for key, value in result.items()}, indent=2))
 

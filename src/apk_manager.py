@@ -20,6 +20,7 @@ class ApkRecord:
     source: str
     validation_status: str
     validation_error: str = ""
+    dex_names: tuple[str, ...] = ()
 
 
 # Đọc theo từng khối để tính hash ổn định mà không nạp cả APK vào bộ nhớ.
@@ -45,22 +46,36 @@ def _read_sources(metadata_csv: Path | None) -> dict[str, str]:
         }
 
 
-def _validate_archive(path: Path) -> tuple[str, str]:
+def _dex_sort_key(name: str) -> int:
+    match = re.fullmatch(r"classes([0-9]*)\.dex", name)
+    if match is None or not match.group(1):
+        return 1
+    return int(match.group(1))
+
+
+def _validate_archive(path: Path) -> tuple[str, str, tuple[str, ...]]:
     if not path.is_file():
-        return "missing_file", "APK file does not exist"
+        return "missing_file", "APK file does not exist", ()
     try:
         with zipfile.ZipFile(path) as archive:
             corrupt_member = archive.testzip()
             if corrupt_member is not None:
-                return "invalid_archive", f"Corrupt ZIP member: {corrupt_member}"
-            if not any(
-                re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name)
-                for name in archive.namelist()
-            ):
-                return "no_dex", "APK archive contains no classes*.dex file"
+                return "invalid_archive", f"Corrupt ZIP member: {corrupt_member}", ()
+            dex_names = tuple(
+                sorted(
+                    (
+                        name
+                        for name in archive.namelist()
+                        if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name)
+                    ),
+                    key=_dex_sort_key,
+                )
+            )
+            if not dex_names:
+                return "no_dex", "APK archive contains no classes*.dex file", ()
     except (OSError, zipfile.BadZipFile) as error:
-        return "invalid_archive", str(error)
-    return "valid", ""
+        return "invalid_archive", str(error), ()
+    return "valid", "", dex_names
 
 
 # Chỉ chấp nhận nhãn từ thư mục đã quy ước, không suy luận nhãn từ APK.
@@ -78,10 +93,11 @@ def discover_apks(
         for path in sorted(label_dir.rglob("*.apk"), key=lambda item: str(item).casefold()):
             try:
                 sha256 = compute_sha256(path)
-                status, error = _validate_archive(path)
+                status, error, dex_names = _validate_archive(path)
             except OSError as exception:
                 sha256 = ""
                 status, error = "unreadable_file", str(exception)
+                dex_names = ()
             records.append(
                 ApkRecord(
                     path=path,
@@ -91,6 +107,7 @@ def discover_apks(
                     source=sources.get(str(path.resolve()).casefold(), "unspecified"),
                     validation_status=status,
                     validation_error=error,
+                    dex_names=dex_names,
                 )
             )
     return records
