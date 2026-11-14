@@ -53,6 +53,7 @@ src/
   sequence_encoder.py      Mã hóa, padding, truncation, windowing
   ml_feature_pipeline.py   Pipeline đặc trưng ML
   dl_feature_pipeline.py   Pipeline đặc trưng DL
+  model_evaluation.py      Đánh giá baseline ML và độ dao động qua cross-validation
 pipeline.py                Điều phối các giai đoạn
 main.py                    Điểm chạy chính, hỗ trợ chọn giai đoạn
 feature_engineering.py     Điểm chạy riêng cho ML
@@ -95,6 +96,7 @@ python -m pip install -r requirements.txt
 python main.py --stage extract
 python main.py --stage ml --n 2 --min-df 1 --max-df 1.0 --k 1000
 python main.py --stage dl --windowing
+python main.py --stage evaluate --models random_forest svm --cv-splits 5 --cv-repeats 3
 python main.py --stage all --n 2 --k 1000 --windowing
 ```
 
@@ -107,7 +109,8 @@ python pipeline.py --stage all
 Các giai đoạn `ml` và `dl` đọc các tệp Prompt 1 hiện có, không chia lại dữ liệu.
 Có thể chạy module ML độc lập bằng `python feature_engineering.py --n 3`.
 N-gram hỗ trợ N=1, 2, 3, 4; dùng tham số `--output-dir` khác nhau khi so sánh
-nhiều cấu hình để tránh ghi đè kết quả trước.
+nhiều cấu hình để tránh ghi đè kết quả trước. `all` lần lượt trích xuất, tạo
+đặc trưng ML/DL rồi chạy đánh giá các mô hình ML đã chọn.
 
 ## 7. Vai trò các module
 
@@ -123,6 +126,8 @@ viết lại dữ liệu đầu vào:
   `dl_feature_pipeline.py`.
 - Tích hợp và báo cáo: `pipeline.py` gọi đúng từng nhánh và tổng hợp các số liệu
   thực tế đã được tạo thành `data/output/project_summary.json`.
+- Đánh giá ML: `model_evaluation.py` so sánh Random Forest/SVM và tùy chọn
+  XGBoost trên các đặc trưng ML đã tạo.
 
 ## 8. Trích xuất Opcode
 
@@ -289,8 +294,67 @@ python -m unittest discover -s tests -v
 
 Các kiểm thử bao phủ APK/DEX giả lập, multidex, thứ tự Opcode, ranh giới
 method, hash trùng, nhãn, N-gram, TF-IDF, Chi-square, Vocabulary, UNK/PAD,
-truncation, windowing, nhãn và Data Leakage. Dữ liệu fixture chỉ dùng trong
-thư mục tạm và không được xem là kết quả nghiên cứu.
+truncation, windowing, nhãn, Data Leakage và luồng đánh giá ML. Dữ liệu fixture
+chỉ dùng trong thư mục tạm và không được xem là kết quả nghiên cứu.
 
-Dự án chỉ chuẩn bị dữ liệu; không xây dựng hay huấn luyện Random Forest, SVM,
-XGBoost, LSTM, BiLSTM hoặc Transformer.
+Pipeline không huấn luyện mô hình Deep Learning. Giai đoạn `evaluate` huấn
+luyện các baseline ML trong bộ đánh giá để kiểm tra dữ liệu và độ ổn định; đây
+không thay thế quy trình thử nghiệm, tinh chỉnh và báo cáo mô hình nghiên cứu.
+
+## 14. Đánh giá độ ổn định mô hình ML
+
+Trước khi chạy, cần có dữ liệu thực đã được chia ở Prompt 1 và các đầu ra đặc
+trưng ML được tạo thành công. Giai đoạn này cần các manifest `train.csv`,
+`validation.csv`, `test.csv`, `opcode_sequences.jsonl` cùng các tệp trong
+`data/output/ml/`. Bộ kiểm thử tự động dùng dữ liệu tổng hợp trong thư mục tạm,
+không tạo kết quả thực nghiệm trong các thư mục dữ liệu của dự án.
+
+Chạy đánh giá với hai baseline mặc định:
+
+```powershell
+python main.py --stage evaluate --models random_forest svm --cv-splits 5 --cv-repeats 3
+```
+
+Muốn chạy toàn pipeline, bao gồm cả đánh giá, dùng `--stage all`. Muốn thêm
+XGBoost, cài thư viện tùy chọn trước rồi thêm `xgboost` vào danh sách:
+
+```powershell
+python -m pip install xgboost
+python main.py --stage evaluate --models random_forest svm xgboost
+```
+
+Quy trình chống rò rỉ dữ liệu:
+
+1. Cross-validation lặp trên Training; mỗi fold tự fit lại TF-IDF và Chi-square
+   chỉ bằng phần Training của fold đó.
+2. Các mô hình cuối được fit trên Training. Mô hình được chọn bằng F1 trên
+   Validation (nếu hòa thì xét F1 trung bình CV); ngưỡng phân loại cũng chỉ
+   được chọn từ Validation.
+3. Mô hình thắng cuộc được đánh giá trên Testing đúng một lần sau khi hoàn tất
+   lựa chọn. Không điều chỉnh mô hình hoặc ngưỡng dựa trên kết quả Testing.
+
+Mặc định 5-fold × 3 lần lặp cần ít nhất 5 APK của mỗi lớp trong Training.
+Nếu thiếu mẫu ở một lớp, giảm `--cv-splits` chỉ khi số lượng mẫu phù hợp;
+chương trình sẽ báo lỗi thay vì tự ý giảm số fold. Cả hai lớp cũng cần có mặt
+trong Training và Validation. Các số liệu CV gồm F1 trung bình và độ lệch
+chuẩn (`cv_f1_std`); độ lệch chuẩn nhỏ hơn biểu thị kết quả ít dao động hơn
+trên các fold của phép chia này, nhưng không có một ngưỡng phổ quát để kết
+luận mô hình “ổn định”. Cần xem xét đồng thời số mẫu, mất cân bằng lớp,
+Validation, kết quả Testing và khả năng tái lập trên tập dữ liệu độc lập.
+
+Kết quả được lưu trong `data/output/evaluation/`:
+
+- `cv_fold_metrics.csv`: các chỉ số từng fold/lần lặp.
+- `model_comparison.csv`: trung bình và độ lệch chuẩn CV cùng kết quả
+  Validation của từng mô hình.
+- `final_test_metrics.json`: mô hình được chọn, ánh xạ nhãn và chỉ số Testing
+  (Accuracy, Precision, Recall, F1, ROC-AUC, Average Precision/PR-AUC, FPR
+  và confusion counts).
+- `best_model.pkl`: mô hình thắng cuộc, ngưỡng, vectorizer và selector đã fit.
+- `evaluation_protocol.json`: thông tin về cách fit, chọn mô hình và dùng tập
+  Testing.
+
+Hiện workspace chưa có APK hoặc ma trận ML thực; do đó chỉ có thể xác nhận
+chức năng đánh giá bằng dữ liệu tổng hợp, chưa thể đưa ra nhận định thực nghiệm
+về độ ổn định của mô hình trên dữ liệu nghiên cứu. Bộ đánh giá hiện áp dụng
+cho Random Forest, SVM và tùy chọn XGBoost; chưa đánh giá mô hình Deep Learning.

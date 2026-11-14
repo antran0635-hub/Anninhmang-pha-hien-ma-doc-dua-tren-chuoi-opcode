@@ -21,5 +21,6 @@ data/output/ml/*.json
 data/output/dl/*.npy
 data/output/dl/*.csv
 data/output/dl/*.json
+data/output/evaluation/
 data/processed/*.csv
 reports/figures/*.png

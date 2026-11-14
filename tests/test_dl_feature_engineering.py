@@ -226,9 +226,12 @@ class DeepLearningFeatureTests(unittest.TestCase):
             for label in ("malware", "benign"):
                 label_dir = raw_dir / label
                 label_dir.mkdir(parents=True)
-                with zipfile.ZipFile(label_dir / f"{label}.apk", "w") as archive:
-                    archive.writestr("classes.dex", b"fixture")
-                    archive.writestr("label.txt", label.encode("ascii"))
+                for sample_index in range(6):
+                    with zipfile.ZipFile(
+                        label_dir / f"{label}-{sample_index}.apk", "w"
+                    ) as archive:
+                        archive.writestr("classes.dex", b"fixture")
+                        archive.writestr("label.txt", f"{label}-{sample_index}".encode("ascii"))
 
             result = run_project_pipeline(
                 stage="all",
@@ -241,17 +244,21 @@ class DeepLearningFeatureTests(unittest.TestCase):
                 k=2,
                 max_sequence_length=3,
                 windowing=True,
+                models=("svm",),
+                cv_splits=2,
+                cv_repeats=1,
             )
             output_dir = root / "output"
-            self.assertEqual(result["extract"]["discovered_apks"], 2)
+            self.assertEqual(result["extract"]["discovered_apks"], 12)
             for path in (
                 output_dir / "ml" / "X_train_ml.npz",
                 output_dir / "dl" / "X_train_dl.npy",
                 output_dir / "project_summary.json",
+                output_dir / "evaluation" / "final_test_metrics.json",
             ):
                 self.assertTrue(path.is_file())
             summary = json.loads((output_dir / "project_summary.json").read_text(encoding="utf-8"))
-            self.assertEqual(summary["split_apk_label_counts"], {"malware": 1, "benign": 1})
+            self.assertEqual(summary["split_apk_label_counts"], {"malware": 6, "benign": 6})
             self.assertEqual(summary["deep_learning_sequences"]["vocabulary_size"], 6)
 
 

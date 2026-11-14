@@ -10,6 +10,7 @@ from config import OUTPUT_DATA_DIR, PROCESSED_DATA_DIR, RAW_DATA_DIR, REPORTS_DI
 from main import run_pipeline as run_extraction_pipeline
 from src.dl_feature_pipeline import run_dl_feature_pipeline
 from src.ml_feature_pipeline import run_feature_pipeline
+from src.model_evaluation import DEFAULT_MODELS, run_model_stability_evaluation
 from src.tfidf_processor import parse_document_frequency
 
 
@@ -25,6 +26,7 @@ def write_project_summary(
     processed_dir: Path | None = None,
     include_ml: bool = True,
     include_dl: bool = True,
+    include_evaluation: bool = True,
 ) -> Path:
     """Gộp các số liệu đã có thành báo cáo; không tự sinh kết quả khi thiếu dữ liệu."""
     summary: dict[str, Any] = {}
@@ -107,6 +109,12 @@ def write_project_summary(
             ],
         }
 
+    evaluation_path = output_dir / "evaluation" / "final_test_metrics.json"
+    if include_evaluation and evaluation_path.exists():
+        summary["model_evaluation"] = json.loads(
+            evaluation_path.read_text(encoding="utf-8")
+        )
+
     summary_path = output_dir / "project_summary.json"
     output_dir.mkdir(parents=True, exist_ok=True)
     with summary_path.open("w", encoding="utf-8") as json_file:
@@ -131,13 +139,16 @@ def run_project_pipeline(
     length_percentile: float = 95.0,
     windowing: bool = False,
     truncation: str = "head",
+    models: tuple[str, ...] = DEFAULT_MODELS,
+    cv_splits: int = 5,
+    cv_repeats: int = 3,
 ) -> dict[str, Any]:
     """Chạy riêng từng giai đoạn hoặc lần lượt trích xuất, ML và DL."""
-    if stage not in {"extract", "ml", "dl", "all"}:
-        raise ValueError("stage phải là extract, ml, dl hoặc all")
+    if stage not in {"extract", "ml", "dl", "evaluate", "all"}:
+        raise ValueError("stage phải là extract, ml, dl, evaluate hoặc all")
 
     result: dict[str, Any] = {}
-    stages = ("extract", "ml", "dl") if stage == "all" else (stage,)
+    stages = ("extract", "ml", "dl", "evaluate") if stage == "all" else (stage,)
     for current_stage in stages:
         if current_stage == "extract":
             result[current_stage] = run_extraction_pipeline(
@@ -158,7 +169,7 @@ def run_project_pipeline(
                 max_features=max_features,
                 k=k,
             )
-        else:
+        elif current_stage == "dl":
             result[current_stage] = run_dl_feature_pipeline(
                 input_dir=output_dir,
                 output_dir=output_dir / "dl",
@@ -168,11 +179,20 @@ def run_project_pipeline(
                 windowing=windowing,
                 truncation=truncation,
             )
+        else:
+            result[current_stage] = run_model_stability_evaluation(
+                output_dir=output_dir,
+                evaluation_dir=output_dir / "evaluation",
+                models=models,
+                cv_splits=cv_splits,
+                cv_repeats=cv_repeats,
+            )
     result["summary_path"] = write_project_summary(
         output_dir,
         processed_dir,
         include_ml=stage in {"ml", "all"},
         include_dl=stage in {"dl", "all"},
+        include_evaluation=stage in {"evaluate", "all"},
     )
     return result
 
@@ -180,7 +200,11 @@ def run_project_pipeline(
 def _parse_args() -> argparse.Namespace:
     """Tham số CLI dùng chung cho chạy riêng hoặc chạy toàn bộ pipeline."""
     parser = argparse.ArgumentParser(description="Opcode malware data preparation pipeline")
-    parser.add_argument("--stage", choices=("extract", "ml", "dl", "all"), default="extract")
+    parser.add_argument(
+        "--stage",
+        choices=("extract", "ml", "dl", "evaluate", "all"),
+        default="extract",
+    )
     parser.add_argument("--raw-data-dir", type=Path, default=RAW_DATA_DIR)
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DATA_DIR)
     parser.add_argument("--processed-dir", type=Path, default=PROCESSED_DATA_DIR)
@@ -195,6 +219,14 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--length-percentile", type=float, default=95.0)
     parser.add_argument("--windowing", action="store_true")
     parser.add_argument("--truncation", choices=("head", "tail"), default="head")
+    parser.add_argument(
+        "--models",
+        nargs="+",
+        choices=("random_forest", "svm", "xgboost"),
+        default=list(DEFAULT_MODELS),
+    )
+    parser.add_argument("--cv-splits", type=int, default=5)
+    parser.add_argument("--cv-repeats", type=int, default=3)
     return parser.parse_args()
 
 
@@ -216,6 +248,9 @@ def main() -> None:
         length_percentile=arguments.length_percentile,
         windowing=arguments.windowing,
         truncation=arguments.truncation,
+        models=tuple(arguments.models),
+        cv_splits=arguments.cv_splits,
+        cv_repeats=arguments.cv_repeats,
     )
     print(json.dumps({key: str(value) for key, value in result.items()}, indent=2))
 
