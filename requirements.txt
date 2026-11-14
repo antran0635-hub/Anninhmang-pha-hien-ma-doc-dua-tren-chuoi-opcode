@@ -1,0 +1,10 @@
+# Python 3.10+
+androguard==4.1.4
+pandas==2.3.3
+numpy==2.2.6; python_version < "3.14"
+numpy==2.5.4; python_version >= "3.14"
+matplotlib==3.10.8
+scikit-learn==1.7.2; python_version < "3.14"
+scikit-learn==1.8.0; python_version >= "3.14"
+scipy==1.15.3; python_version < "3.14"
+scipy==1.18.0; python_version >= "3.14"

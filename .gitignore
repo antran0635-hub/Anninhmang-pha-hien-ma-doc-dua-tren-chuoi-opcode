@@ -1,0 +1,25 @@
+# Python runtime and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# APK samples and local provenance records are not source-code deliverables
+*.apk
+data/raw/metadata.csv
+
+# Generated datasets, fitted estimators, and reports
+data/output/*.jsonl
+data/output/*.csv
+data/output/*.json
+data/output/ml/*.csv
+data/output/ml/*.npz
+data/output/ml/*.npy
+data/output/ml/*.pkl
+data/output/ml/*.json
+data/output/dl/*.npy
+data/output/dl/*.csv
+data/output/dl/*.json
+data/processed/*.csv
+reports/figures/*.png
