@@ -154,8 +154,15 @@ Kết quả còn gồm `extraction_report.csv`, thống kê Opcode cho hai chế
 `filter_comparison.csv`, danh sách method ngắn bị loại trong
 `data/processed/short_method_report.csv`, các tệp chia tập `train.csv`,
 `validation.csv`, `test.csv`, báo cáo làm sạch và biểu đồ trong
-`reports/figures/`. Tỷ lệ chia mặc định 70/15/15, seed cố định; nhãn gắn ở
-cấp APK.
+`reports/figures/`. Tỷ lệ chia mục tiêu là 70/15/15, seed cố định; nhãn gắn ở
+cấp APK. Các APK cùng package name được giữ trong cùng một tập, kể cả khi
+có nhãn khác nhau. Khi thiếu package name, mỗi SHA-256 là một nhóm riêng.
+Thuật toán phân bổ nhóm xấp xỉ tỷ lệ theo lớp; nhóm lớn có thể làm lệch tỷ lệ
+hoặc khiến một tập nhỏ bị rỗng. Không tự suy luận quan hệ gia đình mã độc.
+Manifest bên ngoài có package trùng giữa các tập sẽ bị ML/DL từ chối.
+
+Biểu đồ của mọi method được lưu tại `reports/figures/all/`, của chế độ lọc tại
+`reports/figures/filtered/`; các ảnh ở `reports/figures/` mô tả chế độ đang chọn.
 
 ## 9. Feature Engineering cho ML
 
@@ -232,6 +239,29 @@ Các tệp dưới đây được tạo từ dữ liệu thực đầu vào; kh�
 Nếu `data/output/` chưa có JSONL hoặc manifest Prompt 1 thì không thể sinh ma
 trận dựa trên dữ liệu thực. Pipeline sẽ báo lỗi đầu vào thay vì tạo kết quả
 thực nghiệm giả.
+
+### Kiểm tra nguồn gốc và tính đầy đủ của đầu ra
+
+Mỗi lần trích xuất tạo `dataset_manifest.json`, gồm ID phiên chạy và SHA-256 của
+JSONL/các manifest chia tập. Nhánh ML/DL chỉ nhận bộ dữ liệu đã trích xuất hoàn tất.
+Đầu vào JSONL và CSV độc lập chưa có dataset manifest vẫn được hỗ trợ và kiểm tra.
+Mỗi nhánh ghi `artifact_manifest.json` sau khi hoàn tất, liên kết hash đầu vào với
+hash của đầy đủ ma trận, nhãn, cấu hình, thống kê và các đối tượng đã fit.
+
+Báo cáo chất lượng xác minh các tệp này trước khi trả `passed`. Đầu ra thiếu,
+bị sửa, thuộc dữ liệu/phiên trích xuất trước hoặc không có completion manifest
+sẽ bị đánh dấu `failed`; số liệu đặc trưng không hợp lệ không được đưa vào
+`project_summary.json`. Bộ dữ liệu hợp lệ nhưng chưa chạy nhánh đặc trưng có
+trạng thái `not_run_no_feature_outputs`. Các đầu ra cũ cần được tạo lại bằng
+`--stage ml`, `--stage dl` hoặc `--stage all`; không sửa manifest bằng tay.
+Kiểm tra này xác nhận tính nhất quán của pipeline, không chứng minh nhãn dữ liệu
+đúng hay loại bỏ được mọi quan hệ giữa các mẫu.
+
+Nhánh DL dùng SQLite tạm để lập chỉ mục method trên đĩa, sau đó ghi từng cửa sổ
+vào tệp NumPy qua `memmap`. Không giữ toàn bộ opcode hoặc ma trận của ba tập trong
+RAM. Bộ nhớ vẫn phụ thuộc metadata APK, kích thước một method/cửa sổ và vocabulary;
+cần đủ dung lượng đĩa cho bộ đệm tạm và đầu ra. Định dạng `.npy`, thứ tự hàng,
+padding và metadata cửa sổ được giữ nguyên.
 
 ## 12. Tải dữ liệu bằng Python
 

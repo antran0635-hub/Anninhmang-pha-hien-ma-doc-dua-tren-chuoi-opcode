@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import csv
 import json
+import sqlite3
+import tempfile
+from contextlib import closing
+from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import matplotlib
 
@@ -13,20 +17,54 @@ import numpy as np
 import pandas as pd
 
 from config import OUTPUT_DATA_DIR, REPORTS_DIR
-from src.ml_feature_pipeline import (
-    SPLIT_FILENAMES,
-    _load_and_validate_splits,
-    _load_method_sequences,
-)
-from src.sequence_encoder import encode_methods, flatten_method_ids
+from src.artifact_provenance import MANIFEST, complete_artifacts, input_fingerprints
+from src.ml_feature_pipeline import SPLIT_FILENAMES, _iter_method_records, _load_and_validate_splits
 from src.vocabulary_builder import build_vocabulary, validate_vocabulary
 
 SPLIT_NAMES = tuple(SPLIT_FILENAMES)
+METADATA_COLUMNS = (
+    "split", "apk_sha256", "apk_name", "label", "window_index", "window_count",
+    "sequence_length_before", "sequence_length_after", "was_truncated",
+)
 
 
-def _save_vocabulary(path: Path, vocabulary: dict[str, Any]) -> None:
-    with path.open("w", encoding="utf-8") as json_file:
-        json.dump(vocabulary, json_file, ensure_ascii=False, indent=2)
+def _index_methods(connection: sqlite3.Connection, path: Path) -> dict[str, dict[str, Any]]:
+    """Spool method payloads to disk; keep only APK metadata and lengths in RAM."""
+    connection.execute("CREATE TABLE methods (sha TEXT, ordinal INTEGER PRIMARY KEY, opcodes TEXT)")
+    records: dict[str, dict[str, Any]] = {}
+    for ordinal, record in enumerate(_iter_method_records(path)):
+        sha, label = record["apk_sha256"], record["label"]
+        apk = records.setdefault(sha, {
+            "label": label, "apk_name": str(record.get("apk_name", "")),
+            "length": 0, "method_count": 0,
+        })
+        if apk["label"] != label:
+            raise ValueError(f"Conflicting labels for SHA-256 {sha}")
+        apk["length"] += len(record["opcodes"]) + int(apk["method_count"] > 0)
+        apk["method_count"] += 1
+        connection.execute("INSERT INTO methods VALUES (?, ?, ?)",
+                           (sha, ordinal, json.dumps(record["opcodes"])))
+    connection.execute("CREATE INDEX method_apk ON methods (sha, ordinal)")
+    connection.commit()
+    return records
+
+
+def _methods(connection: sqlite3.Connection, sha: str) -> Iterator[list[str]]:
+    with closing(connection.execute("SELECT opcodes FROM methods WHERE sha=? ORDER BY ordinal", (sha,))) as cursor:
+        for (payload,) in cursor:
+            yield json.loads(payload)
+
+
+def _token_ids(connection: sqlite3.Connection, sha: str, vocabulary: dict[str, Any]) -> Iterator[int]:
+    token_to_id = vocabulary["token_to_id"]
+    with closing(_methods(connection, sha)) as methods:
+        for index, method in enumerate(methods):
+            if index:
+                yield token_to_id["<METHOD_SEP>"]
+            for opcode in method:
+                if opcode in {"<PAD>", "<UNK>", "<METHOD_SEP>"}:
+                    raise ValueError("Opcode collides with a reserved token")
+                yield token_to_id.get(opcode, token_to_id["<UNK>"])
 
 
 def run_dl_feature_pipeline(
@@ -38,192 +76,132 @@ def run_dl_feature_pipeline(
     windowing: bool = False,
     truncation: str = "head",
 ) -> dict[str, Any]:
-    """Fit Vocabulary trên Training rồi mã hóa ba tập thành mảng NumPy."""
+    """Fit on Training, then write one window at a time to disk-backed NumPy arrays."""
     if not 0 < length_percentile <= 100:
-        raise ValueError("length_percentile phải thuộc khoảng (0, 100]")
-    if max_length is not None and max_length < 1:
-        raise ValueError("max_length phải lớn hơn 0")
+        raise ValueError("length_percentile must be in (0, 100]")
+    if max_length is not None and (not isinstance(max_length, int) or max_length < 1):
+        raise ValueError("max_length must be a positive integer")
     if truncation not in {"head", "tail"}:
-        raise ValueError("truncation phải là 'head' hoặc 'tail'")
-
-    apk_records = _load_method_sequences(input_dir / "opcode_sequences.jsonl")
-    splits = _load_and_validate_splits(input_dir, apk_records)
-    if not splits["train"]:
-        raise ValueError("Tập Training không có APK để xây dựng Vocabulary")
-
-    # Vocabulary chỉ nhận các method trong tập Training, không quan sát Validation/Testing.
-    training_methods = [
-        method
-        for row in splits["train"]
-        for method in apk_records[row["apk_sha256"]]["methods"]
-    ]
-    vocabulary = build_vocabulary(training_methods)
-    validate_vocabulary(vocabulary)
-
-    # Chọn chiều dài tự động từ phân vị Training; có thể truyền max_length để cố định.
-    training_lengths = [
-        len(flatten_method_ids(apk_records[row["apk_sha256"]]["methods"], vocabulary))
-        for row in splits["train"]
-    ]
-    effective_max_length = (
-        max_length
-        if max_length is not None
-        else max(1, int(np.percentile(training_lengths, length_percentile, method="higher")))
-    )
-
-    all_matrices: dict[str, np.ndarray] = {}
-    all_labels: dict[str, np.ndarray] = {}
-    metadata_rows: list[dict[str, Any]] = []
-    statistics_rows: list[dict[str, Any]] = []
-    all_lengths: dict[str, list[int]] = {}
-    for split_name in SPLIT_NAMES:
-        split_records = splits[split_name]
-        encoded_windows: list[np.ndarray] = []
-        encoded_labels: list[int] = []
-        effective_lengths: list[int] = []
-        original_lengths: list[int] = []
-        truncated_apks = 0
-        for row in split_records:
-            apk = apk_records[row["apk_sha256"]]
-            method_ids = flatten_method_ids(apk["methods"], vocabulary)
-            windows, window_lengths, _, was_truncated = encode_methods(
-                apk["methods"],
-                vocabulary,
-                max_length=effective_max_length,
-                windowing=windowing,
-                truncation=truncation,
-            )
-            window_count = len(windows)
-            truncated_apks += int(was_truncated)
-            original_lengths.append(len(method_ids))
-            for window_index, (window, valid_length) in enumerate(zip(windows, window_lengths)):
-                encoded_windows.append(window)
-                encoded_labels.append(0 if row["label"] == "benign" else 1)
-                effective_lengths.append(valid_length)
-                metadata_rows.append(
-                    {
-                        "split": split_name,
-                        "apk_sha256": row["apk_sha256"],
-                        "apk_name": apk["apk_name"],
-                        "label": row["label"],
-                        "window_index": window_index,
-                        "window_count": window_count,
-                        "sequence_length_before": len(method_ids),
-                        "sequence_length_after": valid_length,
-                        "was_truncated": was_truncated,
-                    }
-                )
-
-        matrix = (
-            np.stack(encoded_windows).astype(np.int32, copy=False)
-            if encoded_windows
-            else np.empty((0, effective_max_length), dtype=np.int32)
-        )
-        labels = np.asarray(encoded_labels, dtype=np.int8)
-        all_matrices[split_name] = matrix
-        all_labels[split_name] = labels
-        all_lengths[split_name] = original_lengths
-        if matrix.shape[0] != labels.shape[0]:
-            raise RuntimeError(f"Số chuỗi và nhãn không khớp ở tập {split_name}")
-        if matrix.shape[1] != effective_max_length:
-            raise RuntimeError(f"Độ dài chuỗi không đồng nhất ở tập {split_name}")
-
-        pad_id = vocabulary["special_tokens"]["PAD"]["id"]
-        unk_id = vocabulary["special_tokens"]["UNK"]["id"]
-        pad_count = int(np.count_nonzero(matrix == pad_id))
-        unk_count = int(np.count_nonzero(matrix == unk_id))
-        non_pad_count = matrix.size - pad_count
-        statistics_rows.append(
-            {
-                "split": split_name,
-                "apk_count": len(split_records),
-                "sample_count": matrix.shape[0],
-                "windowing_enabled": windowing,
-                "window_count": matrix.shape[0],
-                "sequence_length_limit": effective_max_length,
-                "mean_length_before": float(np.mean(original_lengths)) if original_lengths else 0.0,
-                "median_length_before": float(np.median(original_lengths)) if original_lengths else 0.0,
-                "p95_length_before": (
-                    float(np.percentile(original_lengths, 95, method="higher"))
-                    if original_lengths
-                    else 0.0
-                ),
-                "max_length_before": max(original_lengths, default=0),
-                "mean_length_after": float(np.mean(effective_lengths)) if effective_lengths else 0.0,
-                "truncated_apk_count": truncated_apks,
-                "truncated_apk_ratio": truncated_apks / len(split_records) if split_records else 0.0,
-                "pad_token_count": pad_count,
-                "pad_ratio": pad_count / matrix.size if matrix.size else 0.0,
-                "unk_token_count": unk_count,
-                "unk_ratio_non_pad": unk_count / non_pad_count if non_pad_count else 0.0,
-                "vocabulary_size": vocabulary["vocabulary_size"],
-                "unique_unknown_opcode_count": "",
-            }
-        )
-
-    # Đếm Opcode Validation/Testing không nằm trong Vocabulary để thể hiện mức độ UNK.
-    for split_name in ("validation", "test"):
-        observed_tokens = {
-            opcode
-            for row in splits[split_name]
-            for method in apk_records[row["apk_sha256"]]["methods"]
-            for opcode in method
-        }
-        unseen_count = sum(
-            opcode not in vocabulary["token_to_id"] for opcode in observed_tokens
-        )
-        statistics_rows[SPLIT_NAMES.index(split_name)]["unique_unknown_opcode_count"] = unseen_count
-    statistics_rows[SPLIT_NAMES.index("train")]["unique_unknown_opcode_count"] = 0
+        raise ValueError("truncation must be 'head' or 'tail'")
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    _save_vocabulary(output_dir / "vocabulary.json", vocabulary)
-    for split_name in SPLIT_NAMES:
-        np.save(output_dir / f"X_{split_name}_dl.npy", all_matrices[split_name], allow_pickle=False)
-        np.save(output_dir / f"y_{split_name}_dl.npy", all_labels[split_name], allow_pickle=False)
-    pd.DataFrame(metadata_rows).to_csv(output_dir / "window_metadata.csv", index=False)
-    pd.DataFrame(statistics_rows).to_csv(
-        output_dir / "sequence_statistics.csv", index=False
-    )
+    (output_dir / MANIFEST).unlink(missing_ok=True)
+    inputs = input_fingerprints(input_dir)
+    with tempfile.TemporaryDirectory(prefix="opcode-dl-") as temporary:
+        with closing(sqlite3.connect(str(Path(temporary) / "methods.sqlite"))) as connection:
+            apk_records = _index_methods(connection, input_dir / "opcode_sequences.jsonl")
+            splits = _load_and_validate_splits(input_dir, apk_records)
+            if not splits["train"]:
+                raise ValueError("Training contains no APKs")
+            vocabulary = build_vocabulary(
+                method for row in splits["train"] for method in _methods(connection, row["apk_sha256"])
+            )
+            validate_vocabulary(vocabulary)
+            all_lengths = {
+                name: [apk_records[row["apk_sha256"]]["length"] for row in rows]
+                for name, rows in splits.items()
+            }
+            limit = max_length if max_length is not None else max(
+                1, int(np.percentile(all_lengths["train"], length_percentile, method="higher"))
+            )
+            shapes: dict[str, tuple[int, int]] = {}
+            statistics: list[dict[str, Any]] = []
+            with (output_dir / "window_metadata.csv").open("w", encoding="utf-8", newline="") as metadata_file:
+                writer = csv.DictWriter(metadata_file, fieldnames=METADATA_COLUMNS)
+                writer.writeheader()
+                for name, rows in splits.items():
+                    lengths = all_lengths[name]
+                    samples = sum((length + limit - 1) // limit if windowing else 1 for length in lengths)
+                    shapes[name] = (samples, limit)
+                    x_path, y_path = output_dir / f"X_{name}_dl.npy", output_dir / f"y_{name}_dl.npy"
+                    if not samples:
+                        # Empty arrays cannot be memory mapped on all platforms.
+                        np.save(x_path, np.empty((0, limit), dtype=np.int32), allow_pickle=False)
+                        np.save(y_path, np.empty(0, dtype=np.int8), allow_pickle=False)
+                        matrix = labels = None
+                    else:
+                        matrix = np.lib.format.open_memmap(x_path, mode="w+", dtype=np.int32, shape=(samples, limit))
+                        labels = np.lib.format.open_memmap(y_path, mode="w+", dtype=np.int8, shape=(samples,))
+                    sample_index = pad_count = unk_count = valid_total = truncated_apks = 0
+                    unknown_opcodes: set[str] = set()
+                    try:
+                        for row in rows:
+                            sha = row["apk_sha256"]
+                            apk = apk_records[sha]
+                            length = apk["length"]
+                            count = (length + limit - 1) // limit if windowing else 1
+                            truncated = not windowing and length > limit
+                            truncated_apks += int(truncated)
+                            if name != "train":
+                                for method in _methods(connection, sha):
+                                    unknown_opcodes.update(token for token in method if token not in vocabulary["token_to_id"])
+                            with closing(_token_ids(connection, sha, vocabulary)) as token_stream:
+                                ids = token_stream
+                                if truncated and truncation == "tail":
+                                    ids = islice(ids, length - limit, None)
+                                for window_index in range(count):
+                                    window = np.fromiter(islice(ids, limit), dtype=np.int32)
+                                    valid = len(window)
+                                    matrix[sample_index] = 0
+                                    matrix[sample_index, :valid] = window
+                                    labels[sample_index] = 0 if row["label"] == "benign" else 1
+                                    pad_count += limit - valid
+                                    unk_count += int(np.count_nonzero(window == 1))
+                                    valid_total += valid
+                                    writer.writerow(dict(zip(METADATA_COLUMNS, (
+                                        name, sha, apk["apk_name"], row["label"], window_index, count,
+                                        length, valid, truncated,
+                                    ))))
+                                    sample_index += 1
+                        if sample_index != samples:
+                            raise RuntimeError("Encoded sample count does not match allocated rows")
+                    finally:
+                        if matrix is not None:
+                            matrix.flush()
+                            labels.flush()
+                            # Release file handles before hashing/reading outputs on Windows.
+                            del matrix, labels
+                    size = samples * limit
+                    statistics.append({
+                        "split": name, "apk_count": len(rows), "sample_count": samples,
+                        "windowing_enabled": windowing, "window_count": samples,
+                        "sequence_length_limit": limit,
+                        "mean_length_before": float(np.mean(lengths)) if lengths else 0.0,
+                        "median_length_before": float(np.median(lengths)) if lengths else 0.0,
+                        "p95_length_before": float(np.percentile(lengths, 95, method="higher")) if lengths else 0.0,
+                        "max_length_before": max(lengths, default=0),
+                        "mean_length_after": valid_total / samples if samples else 0.0,
+                        "truncated_apk_count": truncated_apks,
+                        "truncated_apk_ratio": truncated_apks / len(rows) if rows else 0.0,
+                        "pad_token_count": pad_count, "pad_ratio": pad_count / size if size else 0.0,
+                        "unk_token_count": unk_count, "unk_ratio_non_pad": unk_count / valid_total if valid_total else 0.0,
+                        "vocabulary_size": vocabulary["vocabulary_size"],
+                        "unique_unknown_opcode_count": len(unknown_opcodes),
+                    })
 
-    sequence_config = {
-        "max_length": effective_max_length,
-        "max_length_source": "user_config" if max_length is not None else "training_percentile",
+    (output_dir / "vocabulary.json").write_text(json.dumps(vocabulary, ensure_ascii=False, indent=2), encoding="utf-8")
+    pd.DataFrame(statistics).to_csv(output_dir / "sequence_statistics.csv", index=False)
+    config = {
+        "max_length": limit, "max_length_source": "user_config" if max_length is not None else "training_percentile",
         "length_percentile": length_percentile if max_length is None else None,
-        "padding": "post",
-        "truncation": truncation,
-        "windowing": windowing,
-        "window_overlap": 0,
+        "padding": "post", "truncation": truncation, "windowing": windowing, "window_overlap": 0,
         "window_sample_unit": "APK window; split assigned before windowing",
-        "method_boundary_token": "<METHOD_SEP>",
-        "label_mapping": {"benign": 0, "malware": 1},
-        "vocabulary_fit_on": ["train"],
-        "vocabulary_size": vocabulary["vocabulary_size"],
+        "method_boundary_token": "<METHOD_SEP>", "label_mapping": {"benign": 0, "malware": 1},
+        "vocabulary_fit_on": ["train"], "vocabulary_size": vocabulary["vocabulary_size"],
+        "storage": "disk_index_and_numpy_memmap",
     }
-    with (output_dir / "sequence_config.json").open("w", encoding="utf-8") as config_file:
-        json.dump(sequence_config, config_file, ensure_ascii=False, indent=2)
-
+    (output_dir / "sequence_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     figures_dir.mkdir(parents=True, exist_ok=True)
     figure, axis = plt.subplots(figsize=(10, 6))
-    for split_name in SPLIT_NAMES:
-        if all_lengths[split_name]:
-            axis.hist(
-                all_lengths[split_name],
-                bins=min(30, max(1, len(set(all_lengths[split_name])))),
-                alpha=0.5,
-                label=split_name,
-            )
-    axis.set_title("Phân bố độ dài chuỗi Opcode theo APK")
-    axis.set_xlabel("Số token gồm Opcode và dấu phân cách method")
-    axis.set_ylabel("Số mẫu/cửa sổ")
-    if any(all_lengths.values()):
-        axis.legend()
+    for name, lengths in all_lengths.items():
+        if lengths:
+            axis.hist(lengths, bins=min(30, max(1, len(set(lengths)))), alpha=0.5, label=name)
+    axis.set_title("Opcode sequence length by APK")
+    axis.set_xlabel("Tokens including method separators")
+    axis.set_ylabel("APKs")
+    axis.legend()
     figure.tight_layout()
     figure.savefig(figures_dir / "dl_sequence_length_distribution.png")
     plt.close(figure)
-
-    return {
-        "output_dir": output_dir,
-        "vocabulary_size": vocabulary["vocabulary_size"],
-        "max_length": effective_max_length,
-        "split_shapes": {name: matrix.shape for name, matrix in all_matrices.items()},
-    }
+    complete_artifacts(input_dir, output_dir, "dl", inputs)
+    return {"output_dir": output_dir, "vocabulary_size": vocabulary["vocabulary_size"], "max_length": limit, "split_shapes": shapes}

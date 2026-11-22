@@ -15,8 +15,13 @@ from config import (
     REPORTS_DIR,
 )
 from main import run_pipeline as run_extraction_pipeline
+from src.artifact_provenance import input_fingerprints, validate_artifacts
 from src.dl_feature_pipeline import run_dl_feature_pipeline
-from src.ml_feature_pipeline import run_feature_pipeline
+from src.ml_feature_pipeline import (
+    _iter_method_records,
+    _load_and_validate_splits,
+    run_feature_pipeline,
+)
 from src.tfidf_processor import parse_document_frequency
 
 
@@ -81,10 +86,35 @@ def _write_data_quality_report(output_dir: Path, processed_dir: Path) -> dict[st
                         json.loads(line).get("extraction_status") == "method_error"
                     )
 
-    ml_config_path = output_dir / "ml" / "feature_config.json"
-    dl_config_path = output_dir / "dl" / "sequence_config.json"
-    ml_config = json.loads(ml_config_path.read_text(encoding="utf-8")) if ml_config_path.exists() else {}
-    dl_config = json.loads(dl_config_path.read_text(encoding="utf-8")) if dl_config_path.exists() else {}
+    artifact_checks = {branch: validate_artifacts(output_dir, branch) for branch in ("ml", "dl")}
+    input_issues = []
+    try:
+        input_fingerprints(output_dir)
+        apk_metadata: dict[str, dict[str, Any]] = {}
+        for row in _iter_method_records(output_dir / "opcode_sequences.jsonl"):
+            sha, label = row["apk_sha256"], row["label"]
+            if sha in apk_metadata and apk_metadata[sha]["label"] != label:
+                raise ValueError(f"Conflicting JSONL labels for {sha}")
+            apk_metadata[sha] = {"label": label}
+        _load_and_validate_splits(output_dir, apk_metadata)
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        input_issues.append(f"Invalid or incomplete dataset: {error}")
+
+    def read_config(branch: str, filename: str) -> dict[str, Any]:
+        path = output_dir / branch / filename
+        if not path.exists():
+            return {}
+        try:
+            config = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(config, dict):
+                raise ValueError("Config must be a JSON object")
+            return config
+        except (OSError, ValueError) as error:
+            input_issues.append(f"Invalid {branch} config: {error}")
+            return {}
+
+    ml_config = read_config("ml", "feature_config.json")
+    dl_config = read_config("dl", "sequence_config.json")
     ml_fit_splits = ml_config.get("fit_on", [])
     ml_transform_only_splits = ml_config.get("transform_only", [])
     dl_fit_splits = dl_config.get("vocabulary_fit_on", [])
@@ -93,7 +123,7 @@ def _write_data_quality_report(output_dir: Path, processed_dir: Path) -> dict[st
         for package, splits in sorted(package_locations.items())
         if len(splits) > 1
     ]
-    leakage_issues = []
+    leakage_issues = [*input_issues, *(issue for check in artifact_checks.values() for issue in check["issues"])]
     if any(overlaps.values()):
         leakage_issues.append("SHA-256 appears in multiple data splits")
     if conflicting_label_hashes:
@@ -106,6 +136,8 @@ def _write_data_quality_report(output_dir: Path, processed_dir: Path) -> dict[st
         leakage_issues.append("ML Validation/Testing transforms are not declared")
     if dl_config and dl_fit_splits != ["train"]:
         leakage_issues.append("DL vocabulary is not declared Training-only")
+    any_features = any(check["status"] != "not_run" for check in artifact_checks.values())
+    check_status = "failed" if leakage_issues else "passed" if any_features else "not_run_no_feature_outputs"
     report = {
         "apk_count": len(extraction_rows),
         "apk_status_counts": {
@@ -135,16 +167,9 @@ def _write_data_quality_report(output_dir: Path, processed_dir: Path) -> dict[st
         "ml_transform_only_splits": ml_transform_only_splits,
         "dl_vocabulary_fit_splits": dl_fit_splits,
         "leakage_issues": leakage_issues,
-        "leakage_check_passed": (
-            not leakage_issues if ml_config or dl_config else None
-        ),
-        "leakage_check_status": (
-            "failed"
-            if leakage_issues
-            else "passed"
-            if ml_config or dl_config
-            else "not_run_no_feature_outputs"
-        ),
+        "artifact_checks": artifact_checks,
+        "leakage_check_passed": None if check_status == "not_run_no_feature_outputs" else check_status == "passed",
+        "leakage_check_status": check_status,
         "discovered_apk_file_count": len(extraction_rows),
         "note": (
             "Fixtures used by unit tests are temporary and are not project experiment data."
@@ -163,6 +188,9 @@ def write_project_summary(
     include_dl: bool = True,
 ) -> Path:
     """Gộp các số liệu đã có thành báo cáo; không tự sinh kết quả khi thiếu dữ liệu."""
+    quality = _write_data_quality_report(
+        output_dir, processed_dir or output_dir.parent / "processed"
+    )
     summary: dict[str, Any] = {}
     extraction_rows = _read_csv(output_dir / "extraction_report.csv")
     if (output_dir / "extraction_report.csv").exists():
@@ -212,7 +240,7 @@ def write_project_summary(
             }
 
     ml_rows = _read_csv(output_dir / "ml" / "feature_statistics.csv")
-    if include_ml and ml_rows:
+    if include_ml and ml_rows and quality["artifact_checks"]["ml"]["status"] == "passed":
         summary["machine_learning_features"] = [
             {
                 "split": row["split"],
@@ -226,7 +254,7 @@ def write_project_summary(
 
     dl_rows = _read_csv(output_dir / "dl" / "sequence_statistics.csv")
     vocab_path = output_dir / "dl" / "vocabulary.json"
-    if include_dl and dl_rows and vocab_path.exists():
+    if include_dl and dl_rows and vocab_path.exists() and quality["artifact_checks"]["dl"]["status"] == "passed":
         vocabulary = json.loads(vocab_path.read_text(encoding="utf-8"))
         summary["deep_learning_sequences"] = {
             "vocabulary_size": vocabulary["vocabulary_size"],
@@ -243,9 +271,7 @@ def write_project_summary(
             ],
         }
 
-    summary["data_quality"] = _write_data_quality_report(
-        output_dir, processed_dir or output_dir.parent / "processed"
-    )
+    summary["data_quality"] = quality
     summary_path = output_dir / "project_summary.json"
     output_dir.mkdir(parents=True, exist_ok=True)
     with summary_path.open("w", encoding="utf-8") as json_file:

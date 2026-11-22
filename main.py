@@ -5,6 +5,7 @@ import logging
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
 
 import pandas as pd
 
@@ -20,7 +21,8 @@ from config import (
     TRAIN_RATIO,
     VALIDATION_RATIO,
 )
-from src.apk_manager import ApkRecord, discover_apks
+from src.apk_manager import ApkRecord, compute_sha256, discover_apks
+from src.artifact_provenance import INPUT_FILES
 from src.data_cleaner import clean_sequences
 from src.dataset_splitter import split_apks
 from src.opcode_extractor import ExtractionResult, MethodSequence, extract_apk
@@ -97,6 +99,10 @@ def run_pipeline(
     output_dir.mkdir(parents=True, exist_ok=True)
     processed_dir.mkdir(parents=True, exist_ok=True)
     figures_dir = reports_dir / "figures"
+    # A failed extraction must not leave a previous completion marker valid.
+    (output_dir / "dataset_manifest.json").write_text(
+        json.dumps({"run_id": uuid4().hex, "status": "in_progress"}), encoding="utf-8"
+    )
     records = discover_apks(raw_data_dir, metadata_csv)
     by_hash: dict[str, list[ApkRecord]] = defaultdict(list)
     for apk in records:
@@ -298,17 +304,23 @@ def run_pipeline(
     write_opcode_statistics(
         all_method_rows,
         output_dir / "opcode_statistics_all.csv",
-        figures_dir,
+        figures_dir / "all",
     )
     write_opcode_statistics(
         filtered_rows,
         output_dir / "opcode_statistics_filtered.csv",
-        figures_dir,
+        figures_dir / "filtered",
     )
     write_opcode_statistics(
         configured_rows,
         output_dir / "opcode_statistics.csv",
         figures_dir,
+    )
+    inputs = {name: compute_sha256(output_dir / name) for name in INPUT_FILES}
+    (output_dir / "dataset_manifest.json").write_text(
+        json.dumps({"run_id": uuid4().hex, "status": "complete", "inputs": inputs,
+                    "split_strategy": "package_grouped_stratified_greedy", "random_state": RANDOM_STATE}, indent=2),
+        encoding="utf-8",
     )
     return {
         "discovered_apks": len(records),

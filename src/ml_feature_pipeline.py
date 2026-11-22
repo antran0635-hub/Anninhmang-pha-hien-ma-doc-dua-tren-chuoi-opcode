@@ -5,7 +5,7 @@ import csv
 import json
 import pickle
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 import pandas as pd
@@ -14,6 +14,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.feature_selection import SelectKBest
 
 from config import OUTPUT_DATA_DIR
+from src.artifact_provenance import MANIFEST, complete_artifacts, input_fingerprints
 from src.feature_selector import fit_chi2_selector
 from src.ngram_extractor import encode_apk_methods, extract_apk_ngrams
 from src.tfidf_processor import (
@@ -41,14 +42,17 @@ def _read_split_file(path: Path) -> list[dict[str, str]]:
             {
                 "apk_sha256": (row.get("apk_sha256") or "").strip().lower(),
                 "label": (row.get("label") or "").strip().lower(),
+                "package_name": (row.get("package_name") or "").strip(),
             }
             for row in reader
         ]
 
 
-def _load_method_sequences(path: Path) -> dict[str, dict[str, Any]]:
-    """Đọc JSONL theo APK, giữ mỗi method riêng và kiểm tra nhãn nhất quán."""
-    apk_records: dict[str, dict[str, Any]] = {}
+def _iter_method_records(path: Path) -> Iterator[dict[str, Any]]:
+    """Validate JSONL one method at a time, shared by ML and disk-backed DL."""
+    from src.data_cleaner import SHA256_PATTERN
+
+    found = False
     with path.open("r", encoding="utf-8") as jsonl_file:
         for line_number, line in enumerate(jsonl_file, start=1):
             if not line.strip():
@@ -56,30 +60,36 @@ def _load_method_sequences(path: Path) -> dict[str, dict[str, Any]]:
             try:
                 record = json.loads(line)
             except json.JSONDecodeError as error:
-                raise ValueError(f"JSONL không hợp lệ tại dòng {line_number}: {error}") from error
+                raise ValueError(f"Invalid JSONL at line {line_number}: {error}") from error
+            if not isinstance(record, dict):
+                raise ValueError(f"Line {line_number} must be a JSON object")
             sha256 = str(record.get("apk_sha256", "")).strip().lower()
             label = str(record.get("label", "")).strip().lower()
             opcodes = record.get("opcodes")
-            if not sha256 or label not in LABEL_TO_ID:
-                raise ValueError(f"Dòng {line_number} thiếu SHA-256 hoặc có nhãn không hợp lệ")
+            if not SHA256_PATTERN.fullmatch(sha256) or label not in LABEL_TO_ID:
+                raise ValueError(f"Invalid SHA-256 or label at line {line_number}")
             if not isinstance(opcodes, list) or not opcodes:
-                raise ValueError(f"Dòng {line_number} phải có danh sách Opcode không rỗng")
+                raise ValueError(f"Empty or invalid opcode list at line {line_number}")
             if any(not isinstance(opcode, str) or not opcode for opcode in opcodes):
-                raise ValueError(f"Dòng {line_number} chứa mnemonic không hợp lệ")
+                raise ValueError(f"Invalid mnemonic at line {line_number}")
+            record.update(apk_sha256=sha256, label=label)
+            found = True
+            yield record
+    if not found:
+        raise ValueError(f"No method sequences found in {path}")
 
-            apk = apk_records.setdefault(
-                sha256,
-                {
-                    "label": label,
-                    "methods": [],
-                    "apk_name": str(record.get("apk_name", "")),
-                },
-            )
-            if apk["label"] != label:
-                raise ValueError(f"SHA-256 {sha256} có nhiều nhãn trong JSONL")
-            apk["methods"].append(opcodes)
-    if not apk_records:
-        raise ValueError(f"Không tìm thấy chuỗi method trong {path}")
+
+def _load_method_sequences(path: Path) -> dict[str, dict[str, Any]]:
+    """Load methods by APK for the ML document analyzer."""
+    apk_records: dict[str, dict[str, Any]] = {}
+    for record in _iter_method_records(path):
+        sha256, label = record["apk_sha256"], record["label"]
+        apk = apk_records.setdefault(sha256, {
+            "label": label, "methods": [], "apk_name": str(record.get("apk_name", "")),
+        })
+        if apk["label"] != label:
+            raise ValueError(f"Conflicting labels for SHA-256 {sha256}")
+        apk["methods"].append(record["opcodes"])
     return apk_records
 
 
@@ -93,11 +103,17 @@ def _load_and_validate_splits(
         for split_name, filename in SPLIT_FILENAMES.items()
     }
     owner_by_sha: dict[str, str] = {}
+    owner_by_package: dict[str, str] = {}
     for split_name, split_records in splits.items():
         seen_in_split: set[str] = set()
         for record in split_records:
             sha256 = record["apk_sha256"]
             label = record["label"]
+            package = record["package_name"]
+            if package:
+                if package in owner_by_package and owner_by_package[package] != split_name:
+                    raise ValueError(f"Package {package} appears in multiple splits")
+                owner_by_package[package] = split_name
             if not sha256 or label not in LABEL_TO_ID:
                 raise ValueError(f"{SPLIT_FILENAMES[split_name]} chứa hash hoặc nhãn không hợp lệ")
             if sha256 in seen_in_split:
@@ -153,6 +169,9 @@ def run_feature_pipeline(
     k: int = 1000,
 ) -> dict[str, Any]:
     """Tạo TF-IDF và Chi-square; chỉ fit các bước học từ vựng trên Training."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / MANIFEST).unlink(missing_ok=True)
+    inputs = input_fingerprints(input_dir)
     jsonl_path = input_dir / "opcode_sequences.jsonl"
     apk_records = _load_method_sequences(jsonl_path)
     splits = _load_and_validate_splits(input_dir, apk_records)
@@ -273,6 +292,7 @@ def run_feature_pipeline(
         for index, feature_name in enumerate(selected_names)
     )
     pd.DataFrame(statistics).to_csv(output_dir / "feature_statistics.csv", index=False)
+    complete_artifacts(input_dir, output_dir, "ml", inputs)
     return {
         "output_dir": output_dir,
         "vocabulary_feature_count": len(feature_names),
