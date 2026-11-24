@@ -207,7 +207,7 @@ Mã nguồn đầy đủ: [src/ml_baseline.py](../src/ml_baseline.py). Mô hình
 
 ### Kiểm thử chức năng
 
-Đã chạy unittest trên mã nguồn blob 2e8bd1d315befb16a82eadf5fadbb4544bbb683a, scikit-learn 1.8.0. Một test thành công trong 0,429 giây. Mỗi tập giả lập có 16 mẫu, nhãn cân bằng, hai đặc trưng phân biệt hoàn toàn hai lớp.
+Bộ unittest sử dụng dữ liệu giả lập, mỗi tập có 16 mẫu và hai đặc trưng phân biệt hoàn toàn hai lớp. Kết quả dưới đây là mức kỳ vọng của bài kiểm thử; không dùng để đánh giá APK thật.
 
 | Mô hình | Accuracy validation | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- |
@@ -216,7 +216,7 @@ Mã nguồn đầy đủ: [src/ml_baseline.py](../src/ml_baseline.py). Mô hình
 | Linear SVM | 1.0 | 1.0 | 1.0 | 1.0 |
 | RF | 1.0 | 1.0 | 1.0 | 1.0 |
 
-MNB được chọn trong lần kiểm thử vì các chỉ số bằng nhau; test giả lập có TN=8, TP=8, FP=0, FN=0. Kết quả này chỉ kiểm tra chức năng, không chứng minh khả năng phát hiện mã độc thật.
+Nếu tất cả mô hình đạt điểm tối đa, ma trận nhầm lẫn kỳ vọng trên test giả lập là TN=8, TP=8, FP=0, FN=0. Kết quả này chỉ kiểm tra chức năng, không chứng minh khả năng phát hiện mã độc thật.
 
 ### Bảng kết quả trên dữ liệu thật (chưa thực hiện)
 
@@ -258,3 +258,158 @@ Tóm lại, mô hình Machine Learning cổ điển đóng vai trò đường ch
 \[7\] Y. Yang et al., “An Android Malware Detection Model Based on DT-SVM,” Security and Communication Networks, 2020. https://doi.org/10.1155/2020/8841233
 
 \[8\] scikit-learn, “StratifiedKFold” và “GridSearchCV,” tài liệu API. https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.StratifiedKFold.html
+
+## Phụ lục: Giải thích bổ sung và tài liệu nghiên cứu
+
+### Lý do chọn phương pháp
+
+Ứng dụng Android thường được phân phối dưới dạng APK. Trong đó, các tệp DEX chứa bytecode của chương trình. Tài liệu Android Open Source Project [1] mô tả cấu trúc DEX và tập lệnh Dalvik; đây là cơ sở để nhóm đọc các lệnh mà không cần cài đặt ứng dụng. Phân tích tĩnh phù hợp với giai đoạn sàng lọc vì có thể xử lý nhiều tệp theo cùng một quy trình. Tuy nhiên, một chuỗi lệnh chỉ phản ánh phần mã quan sát được chứ không khẳng định ứng dụng có thực hiện hành vi độc hại hay không.
+
+Bài toán đặt ra là phân loại nhị phân: với mỗi APK, dự đoán nhãn 0 (benign) hoặc 1 (malware). Khác với cách tìm một chuỗi lệnh cố định, ML học từ nhiều mẫu đã gán nhãn. Nhóm cần kiểm tra xem thông tin về tần suất và thứ tự gần nhau của các opcode có đủ để phân biệt hai lớp hay không.
+
+### Tổng quan nghiên cứu
+
+| Nghiên cứu | Nội dung liên quan | Áp dụng vào đề tài |
+| --- | --- | --- |
+| Kang và cộng sự (2016) [2] | Biểu diễn mã Android bằng opcode n-gram | Xây dựng đặc trưng cho ML cổ điển |
+| Lakshmanarao và cộng sự (2025) [3] | Khai thác chuỗi opcode bằng các mạng hồi tiếp | Làm cơ sở đối chiếu với học sâu |
+| Pendlebury và cộng sự (2019) [4] | Phân tích sai lệch do cách tổ chức dữ liệu đánh giá | Kiểm soát tập train và test |
+
+Phần của nhóm không tái lập nguyên xi các công trình này. Nhóm xây dựng một đường chuẩn trên dữ liệu chung để so sánh với các mô hình học sâu. Các số liệu đã công bố trong bài báo không được dùng thay cho kết quả của nhóm.
+
+### Opcode và N-gram
+
+Một chỉ thị có tên lệnh và có thể có toán hạng. Nhóm quan tâm đến tên lệnh (mnemonic), chẳng hạn const/4, move-result, if-eqz hoặc return-void. Ví dụ chuỗi minh họa:
+
+```text
+const/4 → invoke-virtual → move-result → return-void
+```
+
+| Kiểu | Đặc trưng minh họa |
+| --- | --- |
+| Unigram | const/4; invoke-virtual; move-result; return-void |
+| Bigram | const/4 → invoke-virtual; invoke-virtual → move-result; move-result → return-void |
+| Trigram | const/4 → invoke-virtual → move-result; invoke-virtual → move-result → return-void |
+
+N-gram dài hơn lưu được nhiều thông tin cục bộ hơn nhưng cũng làm tăng số đặc trưng. Không nối lệnh cuối của phương thức trước với lệnh đầu phương thức sau. Cấu hình n thực tế lấy từ feature_config.json, không mặc định bigram bao gồm unigram.
+
+### TF-IDF
+
+TF là số lần đặc trưng xuất hiện trong một APK. IDF giảm ảnh hưởng của đặc trưng có mặt trong nhiều APK. Với biến thể làm trơn, công thức thường dùng là:
+
+$$IDF(t)=\ln\left(\frac{1+N}{1+DF(t)}\right)+1$$
+
+$$TFIDF(t,d)=TF(t,d)\times IDF(t)$$
+
+Ví dụ giả sử N = 4, một đặc trưng có DF = 1, IDF = ln(5/2) + 1 ≈ 1,916; đặc trưng có mặt trong cả 4 mẫu có IDF = 1. Đây là ví dụ số học trước chuẩn hóa, không phải thống kê dữ liệu nhóm. Theo tài liệu scikit-learn [6], phép biến đổi còn có thể dùng TF dưới tuyến tính và chuẩn hóa L2 tùy tham số.
+
+### Lựa chọn đặc trưng Chi-square
+
+Số lượng opcode n-gram có thể rất lớn, nên pipeline nhóm sử dụng Chi-square để xếp hạng đặc trưng không âm theo mối liên hệ với nhãn. Chọn k đặc trưng có điểm cao giúp giảm số chiều. Giá trị k thực tế cần đọc từ cấu hình phiên chạy; không khẳng định lựa chọn này luôn làm tăng F1.
+
+Từ vựng, trọng số IDF và các cột được chọn chỉ được học trên train. Validation và test dùng lại phép biến đổi đã học [7]. Điều này giúp tránh việc thông tin của tập đánh giá ảnh hưởng đến đặc trưng.
+
+### Multinomial Naive Bayes
+
+MNB áp dụng quy tắc Bayes và giả định các đặc trưng độc lập có điều kiện theo lớp. Với vector không âm x, mô hình chọn lớp có điểm log lớn nhất:
+
+$$\hat{y}=\arg\max_c\left[\log P(c)+\sum_j x_j\log P(j|c)\right]$$
+
+Tham số alpha = 1 giúp làm trơn xác suất. MNB là lựa chọn đơn giản để làm mốc ban đầu. Nó có thể nhận TF-IDF không âm trong thực hành, dù mô hình xác suất gốc phù hợp với dữ liệu đếm. Hạn chế là opcode liên tiếp thường phụ thuộc nhau.
+
+### Logistic Regression
+
+Logistic Regression tính điểm tuyến tính z = w·x + b, sau đó chuyển thành xác suất bằng sigmoid:
+
+$$P(y=1|x)=\frac{1}{1+e^{-z}}$$
+
+Nếu xác suất dự đoán vượt ngưỡng mặc định của bộ phân loại, mẫu được gán lớp malware. Mô hình có trọng số riêng cho các đặc trưng, thuận tiện xem xét mức ảnh hưởng của n-gram. Trong code, max_iter = 1000 và class_weight = balanced giúp mô hình có đủ số vòng tối ưu và cân đối ảnh hưởng của lớp ít mẫu. Điều này không bảo đảm tự động xử lý mọi dạng mất cân bằng.
+
+### Linear SVM
+
+SVM tìm một ranh giới phân loại trong không gian đặc trưng. Với SVM tuyến tính, điểm quyết định là:
+
+$$f(x)=w^Tx+b$$
+
+Dấu của điểm quyết định xác định lớp. Tham số C điều chỉnh mức phạt sai số so với điều chuẩn. Với ma trận thưa có nhiều cột, LinearSVC là lựa chọn phù hợp để thử trước. Code dùng C = 1 và class_weight = balanced. LinearSVC mặc định không cung cấp xác suất trực tiếp; khi tính ROC-AUC sử dụng decision_function.
+
+### Random Forest
+
+Random Forest xây dựng nhiều cây quyết định trên các mẫu bootstrap và tập con đặc trưng. Kết quả dự đoán tổng hợp từ các cây. Code dùng 200 cây, min_samples_leaf = 2 và balanced_subsample. RF có thể học quan hệ phi tuyến nhưng thời gian huấn luyện và kích thước mô hình có thể lớn hơn mô hình tuyến tính.
+
+### So sánh và lựa chọn
+
+| Tiêu chí | MNB | LR | Linear SVM | RF |
+| --- | --- | --- | --- | --- |
+| Kiểu mô hình | Xác suất | Tuyến tính | Tuyến tính | Tập hợp cây |
+| Đặc trưng thưa | Phù hợp | Phù hợp | Phù hợp | Có thể dùng |
+| Điểm ROC-AUC | Xác suất | Xác suất | Điểm quyết định | Xác suất |
+| Vai trò | Mốc đơn giản | Đối chứng | Baseline đề xuất | Đối chứng phi tuyến |
+
+Các nhận xét trên là đặc điểm thuật toán, không phải xếp hạng thực nghiệm. Tham khảo tài liệu thư viện [8–11].
+
+### Ma trận nhầm lẫn
+
+Quy ước lớp dương là malware.
+
+| Nhãn thực tế / Dự đoán | Benign (0) | Malware (1) |
+| --- | --- | --- |
+| Benign (0) | TN | FP |
+| Malware (1) | FN | TP |
+
+Các công thức:
+
+- Accuracy = (TP + TN) / (TP + TN + FP + FN).
+- Precision = TP / (TP + FP).
+- Recall = TP / (TP + FN).
+- F1 = 2 × Precision × Recall / (Precision + Recall).
+- FPR = FP / (FP + TN).
+
+ROC-AUC đo khả năng xếp hạng hai lớp qua các ngưỡng dự đoán; không phải tỷ lệ dự đoán đúng tại một ngưỡng cụ thể [12].
+
+### Ví dụ tính toán
+
+Giả sử một tập kiểm tra minh họa có TN = 90, FP = 10, FN = 20, TP = 80. Khi đó Accuracy = 170/200 = 85%, Precision = 80/90 ≈ 88,89%, Recall = 80/100 = 80%, F1 ≈ 84,21%, FPR = 10%. Ví dụ này cho thấy mô hình bỏ sót 20 mẫu mã độc dù Accuracy tương đối cao. Đây là số liệu giả định để giải thích công thức, không phải thực nghiệm.
+
+Trong báo cáo chính, cần xem cả F1, FN và FP. Recall thấp làm tăng nguy cơ bỏ sót mã độc; FPR cao có thể gây nhiều cảnh báo nhầm.
+
+### Kế hoạch nhận xét kết quả
+
+Sau khi có dữ liệu thật, ghi lại số mẫu mỗi lớp trong từng tập, số chiều đặc trưng, cấu hình n-gram và phiên bản thư viện. Từ baseline_validation.csv, so sánh F1 của bốn mô hình và thời gian huấn luyện. Sau đó sử dụng baseline_test.json để nhận xét kết quả của mô hình được chọn.
+
+Nếu Linear SVM tốt hơn các mô hình khác, cần dựa trên số liệu để giải thích lợi ích của ranh giới tuyến tính trong không gian đặc trưng. Nếu RF tốt hơn, có thể xem xét khả năng học tương tác phi tuyến, nhưng không thể khẳng định nguyên nhân chỉ dựa vào F1. Nếu các mô hình gần nhau, cần xét Recall, Precision và chi phí tính toán.
+
+### Bảng đánh giá test
+
+| Mô hình được chọn | Accuracy | Precision | Recall | F1 | ROC-AUC | FP | FN |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Chưa xác định | — | — | — | — | — | — | — |
+
+Các file ma trận thật chưa được cung cấp. Bảng được giữ trống để điền sau thực nghiệm; kết quả kiểm thử chức năng trước đây không được đưa vào bảng này.
+
+### Hạn chế của phương pháp
+
+Thứ nhất, phân tích tĩnh không thể quan sát đầy đủ mã chỉ xuất hiện hoặc hành vi chỉ xảy ra khi chạy. Thứ hai, đặc trưng opcode có thể phản ánh thư viện dùng chung hoặc trình biên dịch thay vì bản chất hành vi. Thứ ba, mô hình học từ mẫu cũ có thể suy giảm khi gặp ứng dụng phát hành ở thời điểm mới.
+
+Nghiên cứu TESSERACT [4] đặt vấn đề về việc đánh giá thiếu thực tế khi phân bố dữ liệu hoặc thứ tự thời gian bị sai lệch. Đối với đề tài này, nhóm nên giữ thông tin nguồn dữ liệu, thời điểm thu thập nếu có và kiểm tra các APK liên quan giữa các tập.
+
+### Hướng phát triển
+
+Có thể thử thay đổi n-gram, số đặc trưng và tham số C bằng validation, nhưng không điều chỉnh dựa trên test. Sau đó so sánh với LSTM/Transformer bằng cùng danh sách APK, nhãn và tập chia. Mô hình học sâu có thể khai thác quan hệ dài hơn nhưng cần đánh giá cả chi phí tính toán. Baseline có vai trò giúp xác định liệu phần tăng độ phức tạp có đem lại cải thiện đáng kể hay không.
+
+### Nguồn tham khảo bổ sung (số trích dẫn trong phụ lục)
+
+1. Android Open Source Project, [Dalvik bytecode format](https://source.android.com/docs/core/runtime/dalvik-bytecode) và [DEX format](https://source.android.com/docs/core/runtime/dex-format).
+2. B. Kang và cộng sự, [N-gram Opcode Analysis for Android Malware Detection](https://arxiv.org/abs/1612.01445), 2016.
+3. A. Lakshmanarao và cộng sự, [Android malware detection through opcode sequences using deep learning LSTM and GRU networks](https://doi.org/10.11591/ijeecs.v38.i2.pp1106-1114), 2025.
+4. F. Pendlebury và cộng sự, [TESSERACT: Eliminating Experimental Bias in Malware Classification across Space and Time](https://www.usenix.org/conference/usenixsecurity19/presentation/pendlebury), USENIX Security 2019.
+5. Androguard, [Parsing Instructions and Bytecode](https://androguard.readthedocs.io/en/latest/intro/instructions.html).
+6. scikit-learn, [Feature extraction](https://scikit-learn.org/stable/modules/feature_extraction.html).
+7. scikit-learn, [Common pitfalls and recommended practices](https://scikit-learn.org/stable/common_pitfalls.html).
+8. scikit-learn, [MultinomialNB](https://scikit-learn.org/stable/modules/generated/sklearn.naive_bayes.MultinomialNB.html).
+9. scikit-learn, [LogisticRegression](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LogisticRegression.html).
+10. scikit-learn, [LinearSVC](https://scikit-learn.org/stable/modules/generated/sklearn.svm.LinearSVC.html).
+11. scikit-learn, [RandomForestClassifier](https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestClassifier.html).
+12. scikit-learn, [Metrics and scoring](https://scikit-learn.org/stable/modules/model_evaluation.html).
+
+Các tài liệu trên được dùng để tìm hiểu lý thuyết và xây dựng quy trình. Các cấu hình, đường dẫn và cách chạy được đối chiếu với mã nguồn của nhóm; ví dụ tính toán là minh họa riêng.
