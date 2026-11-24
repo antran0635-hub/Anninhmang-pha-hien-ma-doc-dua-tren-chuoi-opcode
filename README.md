@@ -8,15 +8,40 @@ Repository riêng triển khai và so sánh Multinomial Naive Bayes, Logistic Re
 
 ## 1. Cấu trúc thư mục
 
+Thư mục mã nguồn được tổ chức theo chức năng. Các tệp hiện có trong repository:
+
 ```text
-Android-Malware-ML-Baseline/
-├── README.md
-└── GitHub_ML_Baseline/
-    ├── README_BASELINE.md
-    ├── reports/ML_BASELINE_REPORT.md
-    ├── src/ml_baseline.py
-    ├── tests/test_ml_baseline.py
-    └── train_baseline.py
+Android-Malware-ML-Baseline/      Repository Machine Learning cổ điển
+  README.md                       Giới thiệu, báo cáo và hướng dẫn chạy
+  GitHub_ML_Baseline/             Toàn bộ mã nguồn và tài liệu Baseline
+    README_BASELINE.md            Hướng dẫn tích hợp với pipeline nhóm
+    reports/                      Tài liệu nghiên cứu
+      ML_BASELINE_REPORT.md       Báo cáo đầy đủ chuyển từ Word
+    src/                          Các module xử lý Machine Learning
+      ml_baseline.py              Huấn luyện 4 mô hình, chọn và đánh giá
+    tests/                        Kiểm thử tự động
+      test_ml_baseline.py         Kiểm thử pipeline bằng dữ liệu giả lập
+    train_baseline.py             Điểm chạy chính, nhận đường dẫn dữ liệu
+```
+
+Cấu trúc dữ liệu đầu vào và kết quả dự kiến trên máy cá nhân (các tệp này cần được cung cấp hoặc sinh ra khi chạy, không phải dữ liệu thực nghiệm đã có trên GitHub):
+
+```text
+GitHub_ML_Baseline/                   
+  data/                               Dữ liệu trên máy cá nhân (không cần commit)
+    output/                           Đầu ra pipeline và thực nghiệm
+      ml/                             Đặc trưng ML từ pipeline nhóm
+        X_train_ml.npz                Ma trận đặc trưng tập train
+        y_train_ml.npy                Nhãn tập train
+        X_validation_ml.npz           Ma trận đặc trưng tập validation
+        y_validation_ml.npy           Nhãn tập validation
+        X_test_ml.npz                 Ma trận đặc trưng tập test
+        y_test_ml.npy                 Nhãn tập test
+      baseline/                       Kết quả sau khi chạy huấn luyện
+        baseline_validation.csv       Bảng so sánh 4 mô hình
+        baseline_test.json            Chỉ số đánh giá trên tập test
+        classification_report.txt     Báo cáo phân loại từng lớp
+        baseline_opcode_model.joblib  Classifier đã huấn luyện
 ```
 
 | Tệp | Vai trò |
