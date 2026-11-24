@@ -4,6 +4,21 @@ Bài tập lớn môn An ninh mạng - HAUI
 
 **Phần thực hiện: Mô hình Machine Learning cổ điển (Baseline)**
 
+**Mục lục**
+
+1. [Giới thiệu](#1-giới-thiệu)
+2. [Yêu cầu môi trường](#2-yêu-cầu-môi-trường)
+3. [Cấu trúc thư mục](#3-cấu-trúc-thư-mục)
+4. [Chuẩn bị dữ liệu](#4-chuẩn-bị-dữ-liệu)
+5. [Đặc trưng sử dụng](#5-đặc-trưng-sử-dụng)
+6. [Các mô hình Machine Learning](#6-các-mô-hình-machine-learning)
+7. [Quy trình huấn luyện](#7-quy-trình-huấn-luyện)
+8. [Các chỉ số đánh giá](#8-các-chỉ-số-đánh-giá)
+9. [Chạy chương trình](#9-chạy-chương-trình)
+10. [Kết quả thực nghiệm](#10-kết-quả-thực-nghiệm)
+11. [Hạn chế và hướng phát triển](#11-hạn-chế-và-hướng-phát-triển)
+12. [Báo cáo và tài liệu tham khảo](#12-báo-cáo-và-tài-liệu-tham-khảo)
+
 ## 1. Giới thiệu
 
 Trong phần này, nhóm sử dụng các đặc trưng opcode đã được xử lý ở giai đoạn trước để phân loại ứng dụng Android thành hai lớp: lành tính và mã độc. Bốn thuật toán được sử dụng là Naive Bayes, Logistic Regression, Linear SVM và Random Forest. Linear SVM là mô hình baseline đề xuất ban đầu; mô hình tốt nhất sẽ được chọn dựa trên kết quả thực nghiệm.
