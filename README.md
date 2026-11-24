@@ -8,49 +8,50 @@ Repository riêng triển khai và so sánh Multinomial Naive Bayes, Logistic Re
 
 ## 1. Cấu trúc thư mục
 
-Thư mục mã nguồn được tổ chức theo chức năng. Các tệp hiện có trong repository:
-
 ```text
-Android-Malware-ML-Baseline/      Repository Machine Learning cổ điển
-  README.md                       Giới thiệu, báo cáo và hướng dẫn chạy
-  GitHub_ML_Baseline/             Toàn bộ mã nguồn và tài liệu Baseline
-    README_BASELINE.md            Hướng dẫn tích hợp với pipeline nhóm
-    reports/                      Tài liệu nghiên cứu
-      ML_BASELINE_REPORT.md       Báo cáo đầy đủ chuyển từ Word
-    src/                          Các module xử lý Machine Learning
-      ml_baseline.py              Huấn luyện 4 mô hình, chọn và đánh giá
-    tests/                        Kiểm thử tự động
-      test_ml_baseline.py         Kiểm thử pipeline bằng dữ liệu giả lập
-    train_baseline.py             Điểm chạy chính, nhận đường dẫn dữ liệu
+Android-Malware-ML-Baseline/
+  data/
+    README.md                    Hướng dẫn chuẩn bị dữ liệu
+  reports/
+    ML_BASELINE_REPORT.md        Báo cáo nghiên cứu từ Word
+  src/
+    __init__.py                  Khai báo package Python
+    ml_baseline.py               Huấn luyện và đánh giá 4 mô hình
+  tests/
+    test_ml_baseline.py          Kiểm thử dữ liệu giả lập
+  .gitignore                     Loại dữ liệu và file tạm khỏi Git
+  README.md                      Giới thiệu và hướng dẫn chạy
+  main.py                        Điểm chạy chính
+  requirements.txt               Danh sách thư viện
+  train_baseline.py              Điểm chạy huấn luyện tương thích
+  GitHub_ML_Baseline/             Bản lưu cấu trúc ban đầu
 ```
 
-Cấu trúc dữ liệu đầu vào và kết quả dự kiến trên máy cá nhân (các tệp này cần được cung cấp hoặc sinh ra khi chạy, không phải dữ liệu thực nghiệm đã có trên GitHub):
+Dữ liệu cục bộ cần cung cấp hoặc sinh ra khi chạy:
 
 ```text
-GitHub_ML_Baseline/                   
-  data/                               Dữ liệu trên máy cá nhân (không cần commit)
-    output/                           Đầu ra pipeline và thực nghiệm
-      ml/                             Đặc trưng ML từ pipeline nhóm
-        X_train_ml.npz                Ma trận đặc trưng tập train
-        y_train_ml.npy                Nhãn tập train
-        X_validation_ml.npz           Ma trận đặc trưng tập validation
-        y_validation_ml.npy           Nhãn tập validation
-        X_test_ml.npz                 Ma trận đặc trưng tập test
-        y_test_ml.npy                 Nhãn tập test
-      baseline/                       Kết quả sau khi chạy huấn luyện
-        baseline_validation.csv       Bảng so sánh 4 mô hình
-        baseline_test.json            Chỉ số đánh giá trên tập test
-        classification_report.txt     Báo cáo phân loại từng lớp
-        baseline_opcode_model.joblib  Classifier đã huấn luyện
+data/output/
+  ml/                            Đặc trưng từ pipeline nhóm
+    X_train_ml.npz               Ma trận train
+    y_train_ml.npy               Nhãn train
+    X_validation_ml.npz          Ma trận validation
+    y_validation_ml.npy          Nhãn validation
+    X_test_ml.npz                Ma trận test
+    y_test_ml.npy                Nhãn test
+  baseline/                      Kết quả sau huấn luyện
+    baseline_validation.csv
+    baseline_test.json
+    classification_report.txt
+    baseline_opcode_model.joblib
 ```
 
 | Tệp | Vai trò |
 | --- | --- |
-| [Báo cáo đầy đủ](GitHub_ML_Baseline/reports/ML_BASELINE_REPORT.md) | Thiết kế nghiên cứu gốc |
-| [Module ML](GitHub_ML_Baseline/src/ml_baseline.py) | Huấn luyện, lựa chọn, đánh giá |
-| [File chạy](GitHub_ML_Baseline/train_baseline.py) | Giao diện dòng lệnh |
-| [Kiểm thử](GitHub_ML_Baseline/tests/test_ml_baseline.py) | Kiểm thử với dữ liệu giả lập |
-| [Hướng dẫn tích hợp](GitHub_ML_Baseline/README_BASELINE.md) | Sử dụng trong pipeline nhóm |
+| [Báo cáo](reports/ML_BASELINE_REPORT.md) | Thiết kế nghiên cứu |
+| [Module ML](src/ml_baseline.py) | Huấn luyện và đánh giá |
+| [Main](main.py) | Chạy chương trình |
+| [Kiểm thử](tests/test_ml_baseline.py) | Kiểm thử giả lập |
+| [Hướng dẫn dữ liệu](data/README.md) | Chuẩn bị đặc trưng |
 
 ## 2. Hướng dẫn triển khai thực tế
 
@@ -60,13 +61,13 @@ Python 3.10 trở lên được khuyến nghị. Chạy các lệnh sau trong Po
 
 ```bash
 git clone https://github.com/hanhdayyy69/Android-Malware-ML-Baseline.git
-cd Android-Malware-ML-Baseline/GitHub_ML_Baseline
-python -m pip install numpy pandas scipy scikit-learn joblib
+cd Android-Malware-ML-Baseline
+python -m pip install -r requirements.txt
 ```
 
 ### 2.2. Chuẩn bị dữ liệu
 
-Sử dụng đầu ra ML đã xác minh từ [repository của nhóm](https://github.com/dotuananh0206-sudo/anninhmang). Các lệnh trích xuất APK và tạo đặc trưng phải chạy tại dự án nhóm, không phải repository riêng này. Đặt sáu tệp dưới đây vào `GitHub_ML_Baseline/data/output/ml/` trên máy cá nhân, hoặc truyền đường dẫn tuyệt đối qua `--input-dir`.
+Sử dụng đầu ra ML đã xác minh từ [repository của nhóm](https://github.com/dotuananh0206-sudo/anninhmang). Các lệnh trích xuất APK và tạo đặc trưng phải chạy tại dự án nhóm, không phải repository riêng này. Đặt sáu tệp dưới đây vào `data/output/ml/` trên máy cá nhân, hoặc truyền đường dẫn tuyệt đối qua `--input-dir`.
 
 | Tập | Ma trận thưa | Nhãn |
 | --- | --- | --- |
@@ -100,10 +101,10 @@ Các mục 3.1–3.12 bên dưới trình bày thiết kế nghiên cứu gốc;
 
 ### 2.4. Chạy huấn luyện và kiểm thử
 
-Từ thư mục `GitHub_ML_Baseline`:
+Từ thư mục gốc repository:
 
 ```bash
-python train_baseline.py --input-dir data/output/ml --output-dir data/output/baseline
+python main.py --input-dir data/output/ml --output-dir data/output/baseline
 python -m unittest discover -s tests -p test_ml_baseline.py
 ```
 
