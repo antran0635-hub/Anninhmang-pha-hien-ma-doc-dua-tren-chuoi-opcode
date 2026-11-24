@@ -69,7 +69,7 @@ Opcode được trích xuất theo từng phương thức trong DEX. N-gram bi�
 4. Huấn luyện lại mô hình được chọn trên train + validation, giữ nguyên bộ biến đổi đặc trưng.
 5. Đánh giá trên test và lưu kết quả.
 
-Báo cáo Word đề xuất chia 80/20 và kiểm định chéo 5 fold. Code hiện tại dùng tập train/validation/test đã chia sẵn của nhóm để thống nhất dữ liệu với các thành viên khác. Không thực hiện cross-validation trên ma trận đã fit trước.
+Báo cáo Word đề xuất chia 80/20 và kiểm định chéo 5 fold. Bản triển khai thống nhất theo config.py của nhóm: train/validation/test 70/15/15 (tỷ lệ mục tiêu), seed 42. Không thực hiện cross-validation trên ma trận đã fit trước.
 
 ## 8. Các chỉ số đánh giá
 
@@ -104,7 +104,7 @@ Kiểm thử:
 python -m unittest discover -s tests
 ```
 
-Kiểm thử sử dụng dữ liệu giả lập, không phản ánh độ chính xác trên APK thật.
+Đã chạy kiểm thử: 1 test thành công (0,429 giây, scikit-learn 1.8.0). Bốn mô hình đều chạy được trên dữ liệu giả lập. Kết quả không phản ánh độ chính xác trên APK thật.
 
 ## 10. Kết quả thực nghiệm
 
@@ -122,7 +122,7 @@ Sau khi chạy, chương trình tạo các tệp trong thư mục đầu ra:
 | Linear SVM | Chưa đo | Chưa đo |
 | Random Forest | Chưa đo | Chưa đo |
 
-Hiện chưa có kết quả trên dữ liệu APK thật.
+Hiện chưa có kết quả trên dữ liệu APK thật. Các ma trận đầu ra được loại khỏi GitHub nhóm bằng .gitignore; cần nhận dữ liệu từ thành viên phụ trách. Xem bảng kiểm thử giả lập và phương pháp thống nhất trong [báo cáo](reports/ML_BASELINE_REPORT.md).
 
 ## 11. Hạn chế và hướng phát triển
 
