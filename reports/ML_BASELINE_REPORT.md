@@ -1,6 +1,6 @@
 # Mô hình Machine Learning cổ điển – Baseline
 
-> Nội dung chuyển từ báo cáo Word. Thiết kế gốc dùng 80/20 và CV 5 fold; bản tích hợp `train_baseline.py` giữ split 70/15/15 của nhóm và chọn theo validation, không chạy CV trên đặc trưng đã fit. Kết quả thực nghiệm chưa có.
+> Bản báo cáo triển khai đã chỉnh theo cấu hình của nhóm (70/15/15, seed 42). Bản thiết kế ban đầu được lưu tại [báo cáo gốc](../GitHub_ML_Baseline/reports/ML_BASELINE_REPORT.md). Chưa có kết quả trên APK thật.
 
 ## 3.1. Mục tiêu và vai trò của mô hình Baseline
 
@@ -12,7 +12,7 @@ Baseline không đồng nghĩa với mô hình có chất lượng kém. Đây l
 
 - Huấn luyện và so sánh bốn bộ phân loại cổ điển; lựa chọn Linear SVM + TF-IDF làm cấu hình baseline chuẩn ban đầu.
 
-- Tạo quy trình đánh giá có thể lặp lại bằng chia dữ liệu có kiểm soát và kiểm định chéo.
+- Tạo quy trình đánh giá có thể lặp lại bằng các tập train, validation và test đã chia sẵn.
 
 - Cung cấp kết quả nền để so sánh với LSTM/Transformer trên chính bộ dữ liệu và phép chia giống nhau.
 
@@ -58,11 +58,17 @@ Bảng 3.1. Đề xuất định dạng dữ liệu sau bước trích xuất op
 
 - Ghi lại phiên bản công cụ, số lượng mẫu sau lọc, phân phối nhãn, độ dài chuỗi, số phương thức/ứng dụng; không dùng thông tin của tập test để chọn đặc trưng.
 
-### 3.3.3. Phân chia tập huấn luyện và kiểm thử
+### 3.3.3. Phân chia tập huấn luyện, xác thực và kiểm thử
 
-Thiết kế tiêu chuẩn sử dụng 80% dữ liệu để huấn luyện/kiểm định chéo và 20% giữ riêng để kiểm thử cuối cùng, có phân tầng theo nhãn (stratified split). Nếu dữ liệu thực tế còn 2.000 APK duy nhất và cân bằng 1.000/1.000 sau khi lọc, cách chia này tương ứng khoảng 1.600 mẫu train và 400 mẫu test; đây chỉ là ví dụ số học, không phải số lượng đã xác nhận của nhóm.
+Theo config.py của nhóm, tỷ lệ chia mục tiêu là 70% train, 15% validation và 15% test, random_state = 42. Số lượng thực tế có thể khác do quy tắc chia theo nhóm APK/package. Không chia lại ma trận đầu vào.
 
-Khi có metadata về họ mã độc, chiến dịch, nhà phát triển hoặc bộ APK gần trùng, nên ưu tiên chia theo nhóm hoặc theo thời gian để tránh việc những biến thể quá giống nhau xuất hiện ở cả train và test. Mọi phép chọn từ vựng, TF-IDF và lựa chọn đặc trưng phải nằm trong Pipeline và chỉ được fit trên train hoặc fold đang huấn luyện \[5\].
+| Tập | Tỷ lệ mục tiêu | Mục đích |
+| --- | --- | --- |
+| Train | 70% | Fit TF-IDF, Chi-square và huấn luyện bốn mô hình |
+| Validation | 15% | Chọn mô hình theo F1, Recall, Precision |
+| Test | 15% | Đánh giá cuối cùng |
+
+Nếu có 2.000 mẫu và chia đúng tỷ lệ thì số lượng minh họa là 1.400/300/300; chưa xác nhận số mẫu thật. Kiểm tra manifest và tránh trùng APK/package giữa các tập. Thiết kế 80/20 và 5-fold CV trong Word ban đầu là phương án khác, không dùng trong bản tích hợp.
 
 ## 3.4. Trích xuất đặc trưng n-gram và TF-IDF
 
@@ -137,33 +143,22 @@ Bảng 3.3. Lý do lựa chọn các mô hình Machine Learning cổ điển.
 
 ## 3.6. Thiết kế kiến trúc và cấu hình thực nghiệm
 
-Kiến trúc tổng quát được thống nhất như sau: Bộ dữ liệu APK có nhãn → phân tích tĩnh để trích opcode theo phương thức → kiểm tra và làm sạch → chia train/test → sinh opcode n-gram và mã hóa TF-IDF bằng Pipeline → huấn luyện các bộ phân loại → kiểm định chéo trên train → chọn mô hình → đánh giá một lần trên test độc lập.
+APK có nhãn → trích opcode → làm sạch và chia dữ liệu → TF-IDF, Chi-square fit trên train → huấn luyện bốn mô hình → chọn trên validation → fit lại classifier trên train + validation → đánh giá test.
 
-Hình 3.1. Quy trình baseline dạng tuyến tính (mô tả bằng văn bản; có thể chuyển thành sơ đồ khối ở bản báo cáo tổng hợp).
+| Thành phần | Cấu hình |
+| --- | --- |
+| Nhãn | 0: benign, 1: malware |
+| Chia dữ liệu | 70/15/15 theo config nhóm; seed 42 |
+| N-gram, TF-IDF, Chi-square | Theo feature_config.json của phiên chạy nhóm; không giả định n=2 là unigram + bigram |
+| MNB | alpha=1.0 |
+| LR | max_iter=1000, class_weight=balanced |
+| LinearSVC | C=1.0, class_weight=balanced |
+| RF | 200 cây, min_samples_leaf=2, class_weight=balanced_subsample |
+| Đánh giá | Accuracy, Precision, Recall, F1, ROC-AUC, FPR, TP/TN/FP/FN, thời gian |
 
-| **Thành phần**   | **Thông số đề xuất ban đầu**                        | **Giải thích**                                              |
-|------------------|-----------------------------------------------------|-------------------------------------------------------------|
-| Nhãn             | 0: benign; 1: malware                               | Lớp dương là malware để diễn giải Recall/F1.                |
-| Đầu vào          | Tên opcode theo từng phương thức                    | Không ghép n-gram xuyên qua ranh giới phương thức.          |
-| N-gram           | (1,2)                                               | Unigram + bigram; thử (1,1), (1,3) ở bước mở rộng.          |
-| Vector hóa       | TF-IDF; min_df=2; max_features=20.000               | Fit trên train hoặc từng fold train.                        |
-| Tỷ lệ chia       | 80% train; 20% test                                 | Stratified split; ưu tiên group/time split nếu có metadata. |
-| Cross-validation | StratifiedKFold 5 folds; seed=42                    | Chọn cấu hình dựa trên F1 lớp malware.                      |
-| LinearSVC        | C=1.0; class_weight=balanced                        | Thử C ∈ {0.1, 1, 10} trong train khi cần.                   |
-| LR               | max_iter=1000; class_weight=balanced                | Tối ưu tuyến tính, dùng để đối chiếu.                       |
-| MNB              | alpha=1.0                                           | Baseline nhẹ và dễ tái lập.                                 |
-| RF               | 200 cây; min_samples_leaf=2                         | Giới hạn độ phức tạp ban đầu.                               |
-| Đánh giá         | Precision, Recall, F1, Accuracy, ROC-AUC, thời gian | Luôn báo cáo thêm confusion matrix và số FP/FN.             |
+## 3.7. Huấn luyện và lựa chọn mô hình
 
-Bảng 3.4. Bộ tham số mặc định để khởi động thực nghiệm (không phải kết quả tối ưu đã được xác nhận).
-
-## 3.7. Huấn luyện, kiểm định chéo và lựa chọn mô hình
-
-Để bảo đảm công bằng, bốn thuật toán sử dụng cùng tập APK, cùng cách trích opcode, cùng cấu hình TF-IDF và cùng phương án chia train/test. Trên tập train, thực hiện Stratified 5-fold Cross-Validation: chia train thành năm fold, lần lượt dùng bốn fold để học và một fold để xác thực, sau đó lấy F1 trung bình và độ lệch chuẩn qua năm lần. Tập test được khóa lại, không dùng để lựa chọn mô hình, thay tham số hoặc chọn đặc trưng.
-
-Ưu tiên chọn mô hình theo F1 của lớp malware. Khi hai cấu hình tương đương, xét thêm Recall (tránh bỏ lọt mã độc), Precision (giảm cảnh báo nhầm), thời gian huấn luyện/suy luận và số đặc trưng. Nếu mục tiêu triển khai nhạy với cảnh báo giả, có thể điều chỉnh ngưỡng theo tập validation, nhưng cần công bố rõ cách chọn ngưỡng.
-
-Nếu nhóm có thông tin họ mã độc, cần chạy thêm một lượt đánh giá theo nhóm (GroupKFold/StratifiedGroupKFold) hoặc đánh giá mẫu xuất hiện về sau. Kết quả phân tách ngẫu nhiên thường lạc quan hơn so với bối cảnh đối mặt mẫu mới thực tế; hai loại kết quả không nên trình bày như nhau.
+Bốn mô hình dùng cùng ma trận train và validation. Chọn theo F1 lớp malware trên validation; nếu bằng nhau, xét Recall rồi Precision. Huấn luyện lại classifier được chọn trên train + validation, giữ nguyên vectorizer và selector đã fit trên train. Sau đó đánh giá test độc lập. Không chạy CV trên đặc trưng đã fit trước. Nếu muốn nghiên cứu thêm CV, cần fit toàn bộ bộ biến đổi trong từng fold từ opcode thô.
 
 ## 3.8. Tiêu chí đánh giá kết quả
 
@@ -193,209 +188,50 @@ Thứ ba, n-gram dài làm tăng số chiều nhanh chóng và có thể suy gi�
 
 Lưu ý an toàn thực hành: chỉ phân tích các APK có quyền sử dụng trong máy ảo/phòng thí nghiệm cô lập, không cài đặt hoặc chạy trực tiếp mẫu nghi ngờ trên máy cá nhân, không phát tán tập mẫu mã độc qua tài khoản chia sẻ công cộng.
 
-## 3.10. Triển khai thực nghiệm bằng Python (mẫu có thể chạy)
+## 3.10. Triển khai thực nghiệm bằng Python
 
 ### 3.10.1. Chuẩn bị môi trường và dữ liệu
 
-Mã thực nghiệm dưới đây giả định nhóm đã hoàn tất bước trích xuất opcode và lưu tệp opcode_dataset.csv với ba cột sha256, label, opcode_methods; trường opcode_methods là chuỗi JSON gồm nhiều phương thức. Chương trình sẽ chuyển dữ liệu thành văn bản có đánh dấu ranh giới phương thức, sinh unigram + bigram riêng trong từng phương thức, fit TF-IDF trong Pipeline, kiểm định chéo bốn mô hình và đánh giá mô hình được chọn trên test. Để chạy: pip install pandas scikit-learn joblib.
+Cài thư viện bằng `pip install -r requirements.txt`. Tại thư mục gốc repository, đặt sáu file X_train_ml.npz, y_train_ml.npy, X_validation_ml.npz, y_validation_ml.npy, X_test_ml.npz, y_test_ml.npy vào data/output/ml. Kiểm tra artifact_manifest.json, feature_config.json và nguồn gốc ma trận theo pipeline nhóm trước khi chạy.
 
-<table>
-<colgroup>
-<col style="width: 100%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th><p># Mau tao mot dong du lieu sau khi trich xuat opcode</p>
-<p>import json</p>
-<p>record = {</p>
-<p>"sha256": "&lt;sha256_cua_apk&gt;",</p>
-<p>"label": 1,</p>
-<p>"opcode_methods": json.dumps([</p>
-<p>["const/4", "invoke-virtual", "move-result"],</p>
-<p>["if-eqz", "return-void"]</p>
-<p>], ensure_ascii=False)</p>
-<p>}</p></th>
-</tr>
-</thead>
-<tbody>
-</tbody>
-</table>
+### 3.10.2. Huấn luyện và đánh giá
 
-Đoạn dưới là mã minh họa lấy opcode trực tiếp từ các phương thức DEX bằng Androguard. API cụ thể có thể thay đổi theo phiên bản; cần thử trên một APK hợp pháp và ghi nhận phiên bản trước khi chạy hàng loạt. Chỉ lấy tên lệnh, không xuất toán hạng.
+```bash
+python main.py
+python -m unittest discover -s tests -v
+```
 
-<table>
-<colgroup>
-<col style="width: 100%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th><p># Minh hoa buoc trich opcode tu mot APK (chua xu ly hang loat)</p>
-<p>from androguard.misc import AnalyzeAPK</p>
-<p>apk, dex_list, analysis = AnalyzeAPK("sample.apk")</p>
-<p>method_sequences = []</p>
-<p>for dex in dex_list:</p>
-<p>for cls in dex.get_classes():</p>
-<p>for method in cls.get_methods():</p>
-<p>if method.get_code() is None:</p>
-<p>continue</p>
-<p>seq = [ins.get_name() for ins in method.get_instructions()]</p>
-<p>if len(seq) &gt;= 15:</p>
-<p>method_sequences.append(seq)</p>
-<p># Luu method_sequences vao cot opcode_methods (JSON) [1], [4]</p></th>
-</tr>
-</thead>
-<tbody>
-</tbody>
-</table>
+Mã nguồn đầy đủ: [src/ml_baseline.py](../src/ml_baseline.py). Mô hình đã lưu là classifier trên vector đặc trưng, cần giữ bộ TF-IDF/selector tương ứng.
 
-### 3.10.2. Mã huấn luyện và đánh giá baseline
+## 3.11. Kết quả và nhận xét
 
-Khi sao chép sang Google Colab hoặc Python, nhóm chỉ cần đặt tệp CSV trong cùng thư mục thực thi, hoặc thay đường dẫn đọc CSV tương ứng. Code đánh giá tập test đúng một lượt sau khi chọn mô hình bằng điểm F1-CV trên tập train; kết quả số học chỉ xuất hiện sau khi nhóm cung cấp tệp dữ liệu thực tế.
+### Kiểm thử chức năng
 
-<table>
-<colgroup>
-<col style="width: 100%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th><p>import json</p>
-<p>import hashlib</p>
-<p>import joblib</p>
-<p>import pandas as pd</p>
-<p>from sklearn.model_selection import train_test_split, StratifiedKFold</p>
-<p>from sklearn.model_selection import cross_val_score</p>
-<p>from sklearn.pipeline import Pipeline</p>
-<p>from sklearn.feature_extraction.text import TfidfVectorizer</p>
-<p>from sklearn.naive_bayes import MultinomialNB</p>
-<p>from sklearn.linear_model import LogisticRegression</p>
-<p>from sklearn.svm import LinearSVC</p>
-<p>from sklearn.ensemble import RandomForestClassifier</p>
-<p>from sklearn.metrics import classification_report, confusion_matrix</p>
-<p>from sklearn.metrics import accuracy_score, precision_score, recall_score</p>
-<p>from sklearn.metrics import f1_score, roc_auc_score</p>
-<p>SEED = 42</p>
-<p>def normalize_methods(raw):</p>
-<p>"""Chuan hoa JSON opcode theo tung phuong thuc."""</p>
-<p>methods = json.loads(raw) if isinstance(raw, str) else raw</p>
-<p>if not isinstance(methods, list):</p>
-<p>raise ValueError("opcode_methods phai la danh sach")</p>
-<p>result = []</p>
-<p>for method in methods:</p>
-<p>if isinstance(method, str):</p>
-<p>method = method.split()</p>
-<p>if not isinstance(method, list):</p>
-<p>continue</p>
-<p>tokens = [str(t).strip().lower() for t in method if str(t).strip()]</p>
-<p>if tokens:</p>
-<p>result.append(" ".join(tokens))</p>
-<p>return " ||| ".join(result)</p>
-<p>def opcode_ngrams(document):</p>
-<p>"""Sinh unigram + bigram, khong qua ranh gioi method."""</p>
-<p>features = []</p>
-<p>for method in document.split("|||"):</p>
-<p>tokens = method.strip().split()</p>
-<p>for n in (1, 2):</p>
-<p>for i in range(len(tokens) - n + 1):</p>
-<p>features.append("__".join(tokens[i:i+n]))</p>
-<p>return features</p>
-<p>df = pd.read_csv("opcode_dataset.csv", dtype={"sha256": str})</p>
-<p>need = {"sha256", "label", "opcode_methods"}</p>
-<p>if not need.issubset(df.columns):</p>
-<p>raise ValueError("Thieu cot: " + str(need - set(df.columns)))</p>
-<p>mapping = {"0": 0, "1": 1, "benign": 0, "malware": 1}</p>
-<p>df["label"] = df["label"].astype(str).str.strip().str.lower().map(mapping)</p>
-<p>if df["label"].isna().any():</p>
-<p>raise ValueError("Co nhan label khong hop le")</p>
-<p>df["doc"] = df["opcode_methods"].apply(normalize_methods)</p>
-<p>df = df[df["doc"].str.len() &gt; 0].copy()</p>
-<p>df["signature"] = df["doc"].apply(</p>
-<p>lambda s: hashlib.sha256(s.encode("utf-8")).hexdigest()</p>
-<p>)</p>
-<p>for key in ["sha256", "signature"]:</p>
-<p>if (df.groupby(key)["label"].nunique() &gt; 1).any():</p>
-<p>raise ValueError("Xung dot nhan tren " + key)</p>
-<p>df = df.drop_duplicates(subset=["sha256"])</p>
-<p>df = df.drop_duplicates(subset=["signature"])</p>
-<p>X, y = df["doc"], df["label"].astype(int)</p>
-<p>if y.nunique() != 2 or y.value_counts().min() &lt; 10:</p>
-<p>raise ValueError("Can 2 lop va du mau moi lop")</p>
-<p>X_train, X_test, y_train, y_test = train_test_split(</p>
-<p>X, y, test_size=0.2, random_state=SEED, stratify=y</p>
-<p>)</p>
-<p>models = {</p>
-<p>"MNB": MultinomialNB(alpha=1.0),</p>
-<p>"LR": LogisticRegression(max_iter=1000, class_weight="balanced"),</p>
-<p>"LinearSVM": LinearSVC(C=1.0, class_weight="balanced",</p>
-<p>random_state=SEED),</p>
-<p>"RF": RandomForestClassifier(n_estimators=200,</p>
-<p>min_samples_leaf=2,</p>
-<p>class_weight="balanced_subsample",</p>
-<p>random_state=SEED, n_jobs=-1),</p>
-<p>}</p>
-<p>cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)</p>
-<p>results = []</p>
-<p>pipelines = {}</p>
-<p>for name, model in models.items():</p>
-<p>pipe = Pipeline([</p>
-<p>("tfidf", TfidfVectorizer(analyzer=opcode_ngrams,</p>
-<p>min_df=2, max_features=20000,</p>
-<p>sublinear_tf=True)),</p>
-<p>("model", model)</p>
-<p>])</p>
-<p>scores = cross_val_score(pipe, X_train, y_train, cv=cv,</p>
-<p>scoring="f1", n_jobs=1)</p>
-<p>results.append((name, scores.mean(), scores.std()))</p>
-<p>pipelines[name] = pipe</p>
-<p>cv_table = pd.DataFrame(results, columns=["Mo_hinh", "F1_CV", "Do_lech_chuan"])</p>
-<p>print(cv_table.sort_values("F1_CV", ascending=False))</p>
-<p>best_name = cv_table.sort_values("F1_CV", ascending=False).iloc[0]["Mo_hinh"]</p>
-<p>best = pipelines[best_name]</p>
-<p>best.fit(X_train, y_train)</p>
-<p>pred = best.predict(X_test)</p>
-<p>print("Mo hinh duoc chon:", best_name)</p>
-<p>print("Accuracy:", accuracy_score(y_test, pred))</p>
-<p>print("Precision:", precision_score(y_test, pred, zero_division=0))</p>
-<p>print("Recall:", recall_score(y_test, pred, zero_division=0))</p>
-<p>print("F1:", f1_score(y_test, pred, zero_division=0))</p>
-<p>print("Confusion [0,1]:\n", confusion_matrix(y_test, pred, labels=[0,1]))</p>
-<p>print(classification_report(y_test, pred, zero_division=0))</p>
-<p>if hasattr(best, "decision_function"):</p>
-<p>score = best.decision_function(X_test)</p>
-<p>else:</p>
-<p>score = best.predict_proba(X_test)[:, 1]</p>
-<p>print("ROC-AUC:", roc_auc_score(y_test, score))</p>
-<p>joblib.dump(best, "baseline_opcode_model.joblib")</p>
-<p>cv_table.to_csv("baseline_cv.csv", index=False)</p></th>
-</tr>
-</thead>
-<tbody>
-</tbody>
-</table>
+Đã chạy unittest trên mã nguồn blob 2e8bd1d315befb16a82eadf5fadbb4544bbb683a, scikit-learn 1.8.0. Một test thành công trong 0,429 giây. Mỗi tập giả lập có 16 mẫu, nhãn cân bằng, hai đặc trưng phân biệt hoàn toàn hai lớp.
 
-Giải thích các điểm cần chú ý: (1) Hàm opcode_ngrams chỉ sinh tổ hợp trong cùng một phương thức; (2) Pipeline bảo đảm TF-IDF được học từ dữ liệu train theo từng fold; (3) lọc bản sao opcode y hệt và xung đột nhãn trước khi tách tập; (4) mô hình tốt nhất được chọn theo F1-CV, sau đó fit lại trên train và đo trên test; (5) chương trình xuất bảng baseline_cv.csv và mô hình đã huấn luyện baseline_opcode_model.joblib.
+| Mô hình | Accuracy validation | Precision | Recall | F1 |
+| --- | --- | --- | --- | --- |
+| MNB | 1.0 | 1.0 | 1.0 | 1.0 |
+| LR | 1.0 | 1.0 | 1.0 | 1.0 |
+| Linear SVM | 1.0 | 1.0 | 1.0 | 1.0 |
+| RF | 1.0 | 1.0 | 1.0 | 1.0 |
 
-Lưu ý: đoạn code là baseline thực hành tối giản. Nếu có nhiều APK thuộc cùng family hoặc các biến thể gần trùng, phải thay bước chia dữ liệu bằng chia nhóm phù hợp; loại trùng chính xác không giải quyết hoàn toàn rò rỉ giữa các biến thể. Nếu số mẫu ít, cần điều chỉnh n_splits và ngưỡng lọc để mỗi fold còn đủ hai lớp.
+MNB được chọn trong lần kiểm thử vì các chỉ số bằng nhau; test giả lập có TN=8, TP=8, FP=0, FN=0. Kết quả này chỉ kiểm tra chức năng, không chứng minh khả năng phát hiện mã độc thật.
 
-## 3.11. Khung bảng báo cáo kết quả và cách nhận xét
+### Bảng kết quả trên dữ liệu thật (chưa thực hiện)
 
-Sau khi chạy trên dữ liệu thật, nhóm điền kết quả vào các bảng dưới đây. Không thay các ô trống bằng con số của bài báo tham khảo, vì chúng được đo từ những quy trình khác nhau.
+| Mô hình | F1 validation | Recall | Precision | Thời gian train |
+| --- | --- | --- | --- | --- |
+| MNB | Chưa đo | — | — | — |
+| LR | Chưa đo | — | — | — |
+| Linear SVM | Chưa đo | — | — | — |
+| RF | Chưa đo | — | — | — |
 
-| **Mô hình**         | **F1-CV (mean ± std)** | **Thời gian train** | **Ghi chú**            |
-|---------------------|------------------------|---------------------|------------------------|
-| MNB                 | Chưa thực nghiệm       | Chưa đo             | TF-IDF n=1–2           |
-| Logistic Regression | Chưa thực nghiệm       | Chưa đo             | TF-IDF n=1–2           |
-| Linear SVM          | Chưa thực nghiệm       | Chưa đo             | Baseline chính ban đầu |
-| Random Forest       | Chưa thực nghiệm       | Chưa đo             | Đối chứng phi tuyến    |
+| Mô hình được chọn | Accuracy test | Precision | Recall | F1 | ROC-AUC |
+| --- | --- | --- | --- | --- | --- |
+| Chưa chọn | — | — | — | — | — |
 
-Bảng 3.6. Kết quả kiểm định chéo trên tập huấn luyện (mẫu điền kết quả).
-
-| **Mô hình được chọn** | **Accuracy** | **Precision** | **Recall** | **F1-score** | **ROC-AUC** |
-|-----------------------|--------------|---------------|------------|--------------|-------------|
-| Chưa chọn             | —            | —             | —          | —            | —           |
-
-Bảng 3.7. Đánh giá cuối cùng trên tập test độc lập (mẫu điền kết quả).
-
-Mẫu nhận xét sau thực nghiệm: “Trên cùng bộ dữ liệu và cùng cấu hình biểu diễn opcode n-gram (1–2) bằng TF-IDF, mô hình ... đạt F1-CV trung bình ..., cao/thấp hơn ... điểm so với ... . Khi đánh giá trên tập test độc lập, mô hình đạt Precision ..., Recall ... và F1 ... ; số mẫu mã độc bị bỏ lọt là FN = ... . Kết quả cho thấy ... . Trong lần thử nghiệm tiếp theo, nhóm sẽ đánh giá thêm trên mẫu thuộc họ mã độc chưa xuất hiện trong tập train để kiểm tra khả năng tổng quát hóa.”
+Các ma trận thật không có tại đường dẫn đã kiểm tra trên GitHub nhóm; .gitignore loại các file đầu ra. Cần nhận dữ liệu từ nhóm trước khi điền bảng. Kết quả giả lập không dùng thay thế.
 
 ## 3.12. Nguyên tắc so sánh với LSTM/Transformer và kết luận mục
 
@@ -403,7 +239,7 @@ Khi so sánh baseline với học sâu, phải dùng cùng tập APK, cùng đ�
 
 Bài báo tham khảo \[1\] ghi RNN 87%, LSTM 96%, GRU 93%; riêng Bi-LSTM có đoạn văn ghi 96,2% nhưng mục so sánh/kết luận ghi 95,6%. Đây là các con số được báo cáo trong công trình đã xuất bản, không phải kết quả nhóm thực nghiệm, và chưa đủ điều kiện so sánh trực tiếp với baseline tự triển khai. Khi trích dẫn, cần ghi rõ sự không nhất quán Bi-LSTM trong chính bài báo.
 
-Tóm lại, mô hình Machine Learning cổ điển đóng vai trò đường chuẩn thực nghiệm có chi phí thấp, dễ kiểm chứng. Nhóm chọn TF-IDF trên unigram + bigram kết hợp Linear SVM làm baseline khởi đầu và sử dụng Multinomial Naive Bayes, Logistic Regression, Random Forest để đối chiếu. Việc khẳng định mô hình nào tốt nhất chỉ được thực hiện sau khi chạy trên dữ liệu APK đã được làm sạch và đánh giá theo quy trình thống nhất; bước này tạo nền tảng khoa học để đánh giá lợi ích bổ sung của LSTM hoặc Transformer.
+Tóm lại, mô hình Machine Learning cổ điển đóng vai trò đường chuẩn thực nghiệm có chi phí thấp, dễ kiểm chứng. Nhóm chọn TF-IDF trên đặc trưng n-gram của pipeline nhóm kết hợp Linear SVM làm baseline khởi đầu và sử dụng Multinomial Naive Bayes, Logistic Regression, Random Forest để đối chiếu. Việc khẳng định mô hình nào tốt nhất chỉ được thực hiện sau khi chạy trên dữ liệu APK đã được làm sạch và đánh giá theo quy trình thống nhất; bước này tạo nền tảng khoa học để đánh giá lợi ích bổ sung của LSTM hoặc Transformer.
 
 ## TÀI LIỆU THAM KHẢO
 
