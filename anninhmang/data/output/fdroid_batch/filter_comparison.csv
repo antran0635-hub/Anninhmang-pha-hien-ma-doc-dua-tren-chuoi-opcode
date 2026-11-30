@@ -1,0 +1,3 @@
+mode,min_opcode_length,method_count,removed_method_count,opcode_count_before_filter,opcode_count_after_filter
+keep_all_nonempty,1,124044,5117,1896871,1896871
+minimum_length,15,27578,101583,1896871,1430721

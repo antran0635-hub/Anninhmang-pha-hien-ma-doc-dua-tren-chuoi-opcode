@@ -1,0 +1,12 @@
+{
+  "run_id": "4c2f9e68becd4ae5a9d9d345aa19398f",
+  "status": "complete",
+  "inputs": {
+    "opcode_sequences.jsonl": "3a0af054bb0c5ef9da40d48a3278a11d66988aa0dce334c588549764b6c02128",
+    "train.csv": "a901f2fdf5408496ef8e3bc28bc7bcd1e689625d57cadf6144ffb5210caa0d3c",
+    "validation.csv": "9a0265353a0386d1a700996049d4c89fb4f9ca688686c54349925c61ea1baccd",
+    "test.csv": "9a0265353a0386d1a700996049d4c89fb4f9ca688686c54349925c61ea1baccd"
+  },
+  "split_strategy": "package_grouped_stratified_greedy",
+  "random_state": 42
+}

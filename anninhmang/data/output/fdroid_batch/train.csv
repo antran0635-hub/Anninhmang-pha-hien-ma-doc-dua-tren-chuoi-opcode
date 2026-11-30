@@ -1,0 +1,2 @@
+apk_id,apk_name,apk_path,apk_sha256,label,source,package_name,method_count,opcode_count
+dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959,org.fdroid.fdroid_2000053.apk,data\raw\fdroid_batch\benign\org.fdroid.fdroid_2000053.apk,dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959,benign,F-Droid official repository; org.fdroid.fdroid 2.0.3 (2000053); https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk,org.fdroid.fdroid,124044,1896871

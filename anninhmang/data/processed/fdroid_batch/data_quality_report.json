@@ -1,0 +1,58 @@
+{
+  "apk_count": 1,
+  "apk_status_counts": {
+    "success": 1
+  },
+  "duplicate_apk_count": 0,
+  "missing_dex_apk_count": 0,
+  "failed_apk_count": 0,
+  "raw_method_record_count": 129161,
+  "method_error_count": 0,
+  "split_label_counts": {
+    "train": {
+      "benign": 1,
+      "malware": 0,
+      "total": 1,
+      "malware_to_benign_ratio": 0.0
+    },
+    "validation": {
+      "benign": 0,
+      "malware": 0,
+      "total": 0,
+      "malware_to_benign_ratio": null
+    },
+    "test": {
+      "benign": 0,
+      "malware": 0,
+      "total": 0,
+      "malware_to_benign_ratio": null
+    }
+  },
+  "sha256_overlap_by_split_pair": {
+    "train:validation": [],
+    "train:test": [],
+    "validation:test": []
+  },
+  "sha256_overlap_free": true,
+  "conflicting_label_hash_count": 0,
+  "conflicting_label_hashes": [],
+  "package_names_in_multiple_splits": [],
+  "ml_fit_splits": [],
+  "ml_transform_only_splits": [],
+  "dl_vocabulary_fit_splits": [],
+  "leakage_issues": [],
+  "artifact_checks": {
+    "ml": {
+      "status": "not_run",
+      "issues": []
+    },
+    "dl": {
+      "status": "not_run",
+      "issues": []
+    }
+  },
+  "leakage_check_passed": null,
+  "leakage_check_status": "not_run_no_feature_outputs",
+  "discovered_apk_file_count": 1,
+  "note": "Fixtures used by unit tests are temporary and are not project experiment data."
+}
