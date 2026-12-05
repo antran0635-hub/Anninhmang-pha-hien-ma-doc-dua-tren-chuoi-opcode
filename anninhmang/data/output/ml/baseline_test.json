@@ -1,0 +1,22 @@
+{
+  "status": "blocked_insufficient_data",
+  "is_experiment_result": false,
+  "model": null,
+  "accuracy": null,
+  "precision": null,
+  "recall": null,
+  "f1": null,
+  "roc_auc": null,
+  "reason": "One benign APK, no malware, empty validation and test; no model trained. Chi-square selection not performed.",
+  "source": "gitnhom.rar / fdroid_batch",
+  "split_counts": {
+    "train": 1,
+    "validation": 0,
+    "test": 0
+  },
+  "train_benign": 1,
+  "train_malware": 0,
+  "method_records": 124044,
+  "diagnostic_features": 10481,
+  "opcode_sha256": "3a0af054bb0c5ef9da40d48a3278a11d66988aa0dce334c588549764b6c02128"
+}
