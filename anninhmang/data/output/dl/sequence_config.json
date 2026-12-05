@@ -1,0 +1,20 @@
+{
+  "max_length": 128,
+  "max_length_source": "synthetic_demo_fixed",
+  "length_percentile": null,
+  "padding": "post",
+  "truncation": "head",
+  "windowing": false,
+  "window_overlap": 0,
+  "method_boundary_token": "<METHOD_SEP>",
+  "label_mapping": {
+    "benign": 0,
+    "malware": 1
+  },
+  "vocabulary_fit_on": [
+    "train"
+  ],
+  "vocabulary_size": 33,
+  "data_status": "SYNTHETIC_DEMO_ONLY",
+  "warning": "Not extracted from APKs; not for research metrics."
+}

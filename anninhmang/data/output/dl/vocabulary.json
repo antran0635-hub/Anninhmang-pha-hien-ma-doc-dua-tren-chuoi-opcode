@@ -1,0 +1,93 @@
+{
+  "format_version": 1,
+  "token_to_id": {
+    "<PAD>": 0,
+    "<UNK>": 1,
+    "<METHOD_SEP>": 2,
+    "add-int": 3,
+    "aget": 4,
+    "and-int": 5,
+    "aput": 6,
+    "array-length": 7,
+    "check-cast": 8,
+    "cmp-long": 9,
+    "const": 10,
+    "const-string": 11,
+    "div-int": 12,
+    "goto": 13,
+    "if-eqz": 14,
+    "iget": 15,
+    "invoke-interface": 16,
+    "invoke-static": 17,
+    "invoke-virtual": 18,
+    "iput": 19,
+    "monitor-enter": 20,
+    "monitor-exit": 21,
+    "move": 22,
+    "move-result": 23,
+    "mul-int": 24,
+    "new-instance": 25,
+    "or-int": 26,
+    "return": 27,
+    "return-void": 28,
+    "sget": 29,
+    "sput": 30,
+    "sub-int": 31,
+    "throw": 32
+  },
+  "id_to_token": [
+    "<PAD>",
+    "<UNK>",
+    "<METHOD_SEP>",
+    "add-int",
+    "aget",
+    "and-int",
+    "aput",
+    "array-length",
+    "check-cast",
+    "cmp-long",
+    "const",
+    "const-string",
+    "div-int",
+    "goto",
+    "if-eqz",
+    "iget",
+    "invoke-interface",
+    "invoke-static",
+    "invoke-virtual",
+    "iput",
+    "monitor-enter",
+    "monitor-exit",
+    "move",
+    "move-result",
+    "mul-int",
+    "new-instance",
+    "or-int",
+    "return",
+    "return-void",
+    "sget",
+    "sput",
+    "sub-int",
+    "throw"
+  ],
+  "special_tokens": {
+    "PAD": {
+      "token": "<PAD>",
+      "id": 0
+    },
+    "UNK": {
+      "token": "<UNK>",
+      "id": 1
+    },
+    "METHOD_SEP": {
+      "token": "<METHOD_SEP>",
+      "id": 2
+    }
+  },
+  "vocabulary_size": 33,
+  "training_opcode_count": 30,
+  "fit_on": [
+    "train"
+  ],
+  "data_status": "SYNTHETIC_DEMO_ONLY"
+}
