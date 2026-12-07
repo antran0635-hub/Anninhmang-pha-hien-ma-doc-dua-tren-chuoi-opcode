@@ -1,10 +1,10 @@
-
 import hashlib
 import json
 import pickle
 import sys
 import tempfile
 import time
+from html import escape
 from pathlib import Path
 
 import joblib
@@ -34,7 +34,7 @@ if str(FE_DIR) not in sys.path:
 # =========================================================
 
 st.set_page_config(
-    page_title="Android Malware Detection",
+    page_title="Malware Detector",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -48,214 +48,365 @@ st.set_page_config(
 st.markdown("""
 <style>
 
+:root {
+    --navy: #1b3470;
+    --blue: #2b5fd9;
+    --blue-dark: #244fb8;
+    --bg: #f4f7fb;
+    --line: #dfe7f3;
+    --text: #1a2540;
+    --muted: #64748b;
+}
+
 /* NỀN CHÍNH */
 
 .stApp {
-    background: linear-gradient(
-        135deg,
-        #081525 0%,
-        #0d1b2d 55%,
-        #10243a 100%
-    );
-    color: #f1f5f9;
+    background: var(--bg);
+    color: var(--text);
 }
 
-/* THANH ĐẦU TRANG */
-
 [data-testid="stHeader"] {
-    background: rgba(8, 21, 37, 0.95);
+    background: transparent;
+}
+
+footer,
+#MainMenu {
+    visibility: hidden;
+}
+
+.block-container {
+    padding-top: 2.2rem;
+    padding-bottom: 2rem;
+    max-width: 1250px;
 }
 
 /* SIDEBAR */
 
 [data-testid="stSidebar"] {
-    background: #101f32;
-    border-right: 1px solid #29445f;
+    background: linear-gradient(180deg, #1d3a75 0%, #14264f 100%);
 }
 
-[data-testid="stSidebar"] * {
-    color: #e2eaf4 !important;
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {
+    color: #cfdcf5 !important;
+    font-weight: 600;
 }
 
-/* CHỮ */
-
-.stApp p,
-.stApp span,
-.stApp label,
-.stApp li {
-    color: #e2eaf4;
+[data-testid="stSidebar"] [data-baseweb="select"] > div {
+    background: #f4f7fb;
+    border: none;
+    border-radius: 10px;
 }
 
-h1, h2, h3, h4 {
-    color: #f8fafc !important;
-    font-weight: 800 !important;
+[data-testid="stSidebar"] [data-baseweb="select"] * {
+    color: var(--text) !important;
 }
 
-/* CAPTION */
-
-[data-testid="stCaptionContainer"] {
-    color: #b8c7d9 !important;
+.brand {
+    text-align: center;
+    padding: 6px 0 14px;
 }
 
-/* NHÃN INPUT */
-
-[data-testid="stWidgetLabel"] p,
-[data-testid="stWidgetLabel"] label {
-    color: #e2eaf4 !important;
-}
-
-/* HERO */
-
-.hero-tag {
-    color: #67e8f9 !important;
-    font-size: 12px;
+.brand-name {
+    color: #ffffff;
+    font-size: 22px;
     font-weight: 800;
-    letter-spacing: 1.5px;
+    line-height: 1.2;
+    margin-top: 12px;
 }
 
-/* THẺ TỔNG QUAN */
-
-.result-card {
-    background: #14263b;
-    border: 1px solid #2b4965;
-    border-radius: 15px;
-    padding: 20px;
-    min-height: 145px;
-    margin-bottom: 12px;
+.nav-sep {
+    border-top: 1px solid rgba(255, 255, 255, 0.18);
+    margin: 6px 0 16px;
 }
 
-.result-title {
-    color: #b7c9dc !important;
-    font-size: 13px;
-    font-weight: 700;
+/* NÚT BẤM CHUNG */
+
+.stButton,
+div[data-testid="stButton"] {
+    width: 100%;
 }
-
-.result-value {
-    color: #67e8f9 !important;
-    font-size: 23px;
-    font-weight: 800;
-    margin: 12px 0;
-}
-
-.result-sub {
-    color: #c2d0df !important;
-    font-size: 12px;
-    line-height: 1.8;
-    overflow-wrap: anywhere;
-}
-
-/* MÀU KẾT QUẢ */
-
-.safe-text {
-    color: #4ade80 !important;
-}
-
-.danger-text {
-    color: #fb7185 !important;
-}
-
-.unknown-text {
-    color: #fbbf24 !important;
-}
-
-/* NÚT BẤM */
 
 .stButton > button {
-    background: linear-gradient(
-        90deg,
-        #087eaa,
-        #2563eb
-    );
-    color: #ffffff !important;
-    border: 1px solid #38bdf8;
+    width: 100%;
+    min-height: 48px;
     border-radius: 10px;
     font-weight: 700;
-    min-height: 45px;
+    font-size: 16px;
 }
 
-.stButton > button:hover {
-    background: #0e7490;
+.stButton > button[kind="primary"],
+.stButton > button[data-testid="stBaseButton-primary"] {
+    background: var(--blue);
+    color: #ffffff;
+    border: none;
+}
+
+.stButton > button[kind="primary"]:hover,
+.stButton > button[data-testid="stBaseButton-primary"]:hover {
+    background: var(--blue-dark);
+    color: #ffffff;
+}
+
+.stButton > button:disabled {
+    background: #b9c6e3 !important;
     color: #ffffff !important;
-    border: 1px solid #67e8f9;
+}
+
+/* NÚT ĐIỀU HƯỚNG TRONG SIDEBAR */
+
+[data-testid="stSidebar"] .stButton > button {
+    background: transparent;
+    color: #cfdcf5;
+    border: none;
+    justify-content: flex-start;
+    padding: 0 16px;
+    min-height: 46px;
+    font-size: 17px;
+    font-weight: 600;
+}
+
+[data-testid="stSidebar"] .stButton > button p {
+    color: inherit !important;
+}
+
+[data-testid="stSidebar"] .stButton > button:hover {
+    background: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+
+[data-testid="stSidebar"] .stButton > button[kind="primary"],
+[data-testid="stSidebar"] .stButton > button[data-testid="stBaseButton-primary"] {
+    background: var(--blue);
+    color: #ffffff;
+}
+
+/* TIÊU ĐỀ TRANG */
+
+.hero {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    margin-bottom: 26px;
+}
+
+.hero-title {
+    color: var(--text);
+    font-size: 34px;
+    font-weight: 800;
+    line-height: 1.2;
+}
+
+.hero-sub {
+    color: var(--muted);
+    font-size: 16px;
+    margin-top: 6px;
+}
+
+/* KHUNG NỘI DUNG */
+
+[class*="st-key-panel"] {
+    background: #ffffff;
+    border: 1px solid var(--line) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 4px 14px rgba(27, 52, 112, 0.06);
+    padding: 8px 10px;
+}
+
+[class*="st-key-panel"] p,
+[class*="st-key-panel"] li {
+    color: var(--text);
+}
+
+.panel-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text);
+    font-size: 19px;
+    font-weight: 800;
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+}
+
+.panel-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: #e6eefc;
+    font-size: 17px;
+}
+
+/* TAB DẠNG NÚT */
+
+[data-baseweb="tab-list"] {
+    gap: 10px;
+}
+
+[data-baseweb="tab-highlight"],
+[data-baseweb="tab-border"] {
+    display: none;
+}
+
+button[data-baseweb="tab"] {
+    background: #eef2f9;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 18px;
+    height: auto;
+}
+
+button[data-baseweb="tab"] p {
+    color: #334155 !important;
+    font-weight: 700;
+}
+
+button[data-baseweb="tab"][aria-selected="true"] {
+    background: var(--blue);
+    border-color: var(--blue);
+}
+
+button[data-baseweb="tab"][aria-selected="true"] p {
+    color: #ffffff !important;
+}
+
+[data-baseweb="tab-panel"] {
+    padding-top: 14px;
 }
 
 /* Ô NHẬP */
 
-.stTextInput input,
-.stTextArea textarea {
-    background: #172a40 !important;
-    color: #ffffff !important;
-    border: 1px solid #42617e !important;
-    border-radius: 9px !important;
+.stTextArea [data-baseweb="textarea"],
+.stTextArea [data-baseweb="base-input"] {
+    background: #ffffff !important;
+    border-radius: 10px;
 }
 
-.stTextInput input::placeholder,
+.stTextArea [data-baseweb="textarea"] {
+    border: 1px solid #c9d4e6;
+}
+
+.stTextArea textarea {
+    background: #ffffff !important;
+    color: var(--text) !important;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 14px;
+}
+
 .stTextArea textarea::placeholder {
-    color: #a8bacd !important;
+    color: #94a3b8 !important;
+}
+
+[data-testid="InputInstructions"] {
+    color: var(--muted) !important;
 }
 
 /* TẢI FILE */
 
-[data-testid="stFileUploader"] {
-    background: #14263b;
-    border: 1px dashed #38bdf8;
-    border-radius: 13px;
-    padding: 15px;
-}
-
-[data-testid="stFileUploader"] section,
-[data-testid="stFileUploader"] section * {
-    color: #e2eaf4 !important;
-}
-
-[data-testid="stFileUploader"] button {
-    color: #ffffff !important;
-    background: #12618a !important;
-}
-
-/* RADIO */
-
-[data-testid="stRadio"] label {
-    color: #e2eaf4 !important;
-}
-
-/* TAB */
-
-[data-testid="stTabs"] button {
-    color: #cbd5e1 !important;
-    font-weight: 700;
-}
-
-[data-testid="stTabs"] button[aria-selected="true"] {
-    color: #67e8f9 !important;
-}
-
-/* BẢNG */
-
-[data-testid="stDataFrame"] {
-    border: 1px solid #36536e;
+[data-testid="stFileUploader"] section {
+    background: #f6f9ff;
+    border: 1.5px dashed #9db7ea;
     border-radius: 12px;
 }
 
-/* ĐƯỜNG PHÂN CÁCH */
-
-hr {
-    border-color: #36536e !important;
+[data-testid="stFileUploader"] section * {
+    color: #334155 !important;
 }
 
-/* THÔNG BÁO */
-
-[data-testid="stAlert"] {
-    border-radius: 10px;
+[data-testid="stFileUploader"] section button {
+    background: #ffffff;
+    border: 1px solid #c9d4e6;
 }
 
-/* FOOTER */
+/* KẾT QUẢ */
 
-.footer {
-    text-align: center;
-    color: #9fb2c7 !important;
+.verdict {
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    padding: 6px 6px 22px;
+}
+
+.ring {
+    width: 128px;
+    height: 128px;
+    border-radius: 50%;
+    border: 9px solid;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.ring-safe { background: #e7f8f0; border-color: #bdeed9; }
+.ring-bad  { background: #fdebee; border-color: #f7c5ce; }
+.ring-warn { background: #fff6e0; border-color: #fbe0a0; }
+.ring-idle { background: #f1f5f9; border-color: #e2e8f0; }
+
+.verdict-title {
+    font-size: 38px;
+    font-weight: 800;
+    line-height: 1.1;
+}
+
+.verdict-sub {
+    color: #334155;
+    font-size: 15px;
+    margin-top: 6px;
+}
+
+.c-safe { color: #0fa974; }
+.c-bad  { color: #e11d48; }
+.c-warn { color: #d97706; }
+.c-idle { color: #94a3b8; }
+
+.detail {
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+}
+
+.detail-title {
+    color: var(--text);
+    font-size: 18px;
+    font-weight: 800;
+    margin-bottom: 10px;
+}
+
+.detail-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    padding: 7px 0;
+    color: #334155;
+    font-size: 16px;
+}
+
+.detail-row b {
+    color: var(--text);
+    font-weight: 600;
+}
+
+.pill {
+    display: inline-block;
+    padding: 3px 14px;
+    border-radius: 999px;
+    font-weight: 700;
+}
+
+.pill-safe { background: #d9f5e8; color: #0b8a5f; }
+.pill-bad  { background: #fde4e9; color: #be123c; }
+.pill-warn { background: #fdefc9; color: #b45309; }
+.pill-idle { background: #eef2f6; color: #64748b; }
+
+.detail-note {
+    color: var(--muted);
     font-size: 12px;
-    padding: 25px 0 10px;
+    line-height: 1.7;
+    margin-top: 10px;
+    overflow-wrap: anywhere;
 }
 
 </style>
@@ -263,83 +414,60 @@ hr {
 
 
 # =========================================================
-# 4. HEADER
+# 4. HÀM HỖ TRỢ GIAO DIỆN
 # =========================================================
 
-st.markdown(
-    '<p class="hero-tag">CYBER SECURITY • ANDROID ANALYSIS</p>',
-    unsafe_allow_html=True
+SHIELD_PATH = "M32 4 L56 13 V32 C56 46 46 56 32 61 C18 56 8 46 8 32 V13 Z"
+
+BUG_ICON = (
+    '<g fill="#fff" stroke="#fff" stroke-width="2.4" stroke-linecap="round">'
+    '<ellipse cx="32" cy="37" rx="8" ry="11" stroke="none"/>'
+    '<circle cx="32" cy="23" r="4.5" stroke="none"/>'
+    '<path fill="none" d="M24 31 L18 27 M24 38 L17 38 M25 45 L19 49 '
+    'M40 31 L46 27 M40 38 L47 38 M39 45 L45 49 M29 19 L26 15 M35 19 L38 15"/>'
+    '</g>'
 )
 
-st.title("🛡️ Android Malware Detection")
 
-st.write(
-    "Hệ thống phát hiện mã độc Android dựa trên chuỗi "
-    "Dalvik Opcode, kết hợp Machine Learning và Deep Learning."
-)
-
-st.caption(
-    "Phân tích tĩnh ứng dụng Android • Bài tập lớn An ninh mạng HAUI"
-)
-
-st.divider()
+def compact(markup):
+    """Bỏ thụt lề và dòng trống để Markdown không hiểu nhầm HTML là code block."""
+    return "".join(line.strip() for line in markup.splitlines())
 
 
-# =========================================================
-# 5. THẺ TỔNG QUAN
-# =========================================================
+def shield_svg(size, fill, stroke, inner="", stroke_w=3):
+    return (
+        f'<svg width="{size}" height="{size}" viewBox="0 0 64 64" '
+        f'xmlns="http://www.w3.org/2000/svg">'
+        f'<path d="{SHIELD_PATH}" fill="{fill}" stroke="{stroke}" '
+        f'stroke-width="{stroke_w}" stroke-linejoin="round"/>'
+        f'{inner}</svg>'
+    )
 
-overview1, overview2, overview3 = st.columns(3)
 
-with overview1:
-    st.markdown("""
-    <div class="result-card">
-        <div class="result-title">PHƯƠNG PHÁP</div>
-        <div class="result-value">Static Analysis</div>
-        <div class="result-sub">
-            Phân tích tĩnh, không thực thi APK
+def page_header(title, subtitle):
+    st.markdown(
+        compact(f"""
+        <div class="hero">
+            <div>{shield_svg(76, "#2f66e0", "#cfe0ff", BUG_ICON)}</div>
+            <div>
+                <div class="hero-title">{title}</div>
+                <div class="hero-sub">{subtitle}</div>
+            </div>
         </div>
-    </div>
-    """, unsafe_allow_html=True)
+        """),
+        unsafe_allow_html=True
+    )
 
-with overview2:
-    st.markdown("""
-    <div class="result-card">
-        <div class="result-title">ĐẶC TRƯNG</div>
-        <div class="result-value">Dalvik Opcode</div>
-        <div class="result-sub">
-            Chuỗi lệnh được trích xuất từ DEX
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
 
-with overview3:
-    st.markdown("""
-    <div class="result-card">
-        <div class="result-title">MÔ HÌNH</div>
-        <div class="result-value">ML + DL</div>
-        <div class="result-sub">
-            Baseline, BiLSTM và Transformer
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-st.write("")
+def panel_title(text, icon):
+    st.markdown(
+        f'<div class="panel-title"><span class="panel-icon">{icon}</span>{text}</div>',
+        unsafe_allow_html=True
+    )
 
 
 # =========================================================
-# 6. SESSION STATE
-# =========================================================
-
-if "methods_data" not in st.session_state:
-    st.session_state.methods_data = []
-
-if "extract_source" not in st.session_state:
-    st.session_state.extract_source = ""
-
-
-# =========================================================
-# 7. TRÍCH XUẤT OPCODE
+# 5. TRÍCH XUẤT OPCODE
 # =========================================================
 
 def extract_opcode_methods_from_apk(apk_bytes):
@@ -407,7 +535,7 @@ def extract_opcode_methods_from_apk(apk_bytes):
 
 
 # =========================================================
-# 8. DỰ ĐOÁN ML BASELINE
+# 6. DỰ ĐOÁN ML BASELINE
 # =========================================================
 
 def predict_ml_baseline(methods):
@@ -494,7 +622,7 @@ def predict_ml_baseline(methods):
 
 
 # =========================================================
-# 9. DỰ ĐOÁN DEEP LEARNING
+# 7. DỰ ĐOÁN DEEP LEARNING
 # =========================================================
 
 def predict_dl_model(methods, arch):
@@ -593,478 +721,481 @@ def predict_dl_model(methods, arch):
 
 
 # =========================================================
-# 10. TẠO TAB
+# 8. LOGIC PHÂN TÍCH (DÙNG CHUNG CHO MỌI NGUỒN DỮ LIỆU)
 # =========================================================
 
-tab_scan, tab_compare = st.tabs([
-    "🔍 PHÂN TÍCH APK",
-    "📊 SO SÁNH MÔ HÌNH"
-])
+# nhãn hiển thị -> kiến trúc DL (None = ML Baseline)
+MODELS = {
+    "ML Baseline (TF-IDF + Chi²)": None,
+    "Deep Learning (BiLSTM)": "BiLSTM",
+    "Deep Learning (Transformer)": "Transformer",
+}
+
+
+def parse_opcode_text(text):
+    """Mỗi dòng là một method, các opcode cách nhau bằng khoảng trắng."""
+    return [
+        line.split()
+        for line in text.splitlines()
+        if line.strip()
+    ]
+
+
+def load_from_file(file_name, raw_bytes):
+    if file_name.lower().endswith(".apk"):
+        return extract_opcode_methods_from_apk(raw_bytes)
+
+    text = raw_bytes.decode("utf-8", errors="ignore")
+    return parse_opcode_text(text), "Tệp văn bản Opcode"
+
+
+def run_analysis(load_fn, model_label):
+    """Nạp dữ liệu -> dự đoán -> lưu kết quả vào session_state."""
+
+    st.session_state.result = None
+
+    start_time = time.perf_counter()
+
+    try:
+
+        with st.spinner("Đang phân tích..."):
+
+            methods, source = load_fn()
+
+            if not methods:
+
+                st.warning(
+                    "Không tìm thấy chuỗi opcode hợp lệ trong dữ liệu đầu vào."
+                )
+
+                return
+
+            arch = MODELS[model_label]
+
+            if arch is None:
+                label, prob, status = predict_ml_baseline(methods)
+            else:
+                label, prob, status = predict_dl_model(methods, arch)
+
+            st.session_state.result = {
+                "label": label,
+                "prob": prob,
+                "status": status,
+                "source": source,
+                "model": model_label,
+                "simulated": (
+                    "Mô phỏng" in status
+                    or "Mô phỏng" in source
+                ),
+                "n_methods": len(methods),
+                "n_ops": sum(len(method) for method in methods),
+                "elapsed": time.perf_counter() - start_time,
+            }
+
+    except Exception as error:
+
+        st.error(f"Không thể phân tích: {error}")
 
 
 # =========================================================
-# TAB 1: PHÂN TÍCH APK
+# 9. SIDEBAR
 # =========================================================
 
-with tab_scan:
+NAV_ITEMS = [
+    ("Phân tích", "🏠"),
+    ("Thống kê", "📊"),
+    ("Giới thiệu", "ℹ️"),
+]
 
-    st.header("🔍 Phân tích ứng dụng Android")
+if "page" not in st.session_state:
+    st.session_state.page = "Phân tích"
 
-    st.write(
-        "Tải APK hoặc nhập chuỗi Dalvik Opcode để kiểm tra "
-        "khả năng phân loại của các mô hình."
-    )
+if "result" not in st.session_state:
+    st.session_state.result = None
 
-    # SIDEBAR
 
-    st.sidebar.header("⚙️ CẤU HÌNH PHÂN TÍCH")
+def render_sidebar():
 
-    selected_models = st.sidebar.multiselect(
-        "Chọn mô hình đối chiếu:",
-        [
-            "ML Baseline (TF-IDF + Chi2)",
-            "Deep Learning (BiLSTM)",
-            "Deep Learning (Transformer)"
-        ],
-        default=[
-            "ML Baseline (TF-IDF + Chi2)",
-            "Deep Learning (BiLSTM)",
-            "Deep Learning (Transformer)"
-        ]
-    )
+    model_label = None
 
-    st.markdown("### 📂 CHỌN NGUỒN DỮ LIỆU")
+    with st.sidebar:
 
-    input_mode = st.radio(
-        "Bạn muốn phân tích dữ liệu bằng cách nào?",
-        [
-            "Tải lên tệp ứng dụng (.apk)",
-            "Nhập trực tiếp chuỗi Dalvik Opcode mẫu"
-        ],
-        horizontal=True
-    )
-
-    # -----------------------------------------------------
-    # TẢI APK
-    # -----------------------------------------------------
-
-    if input_mode == "Tải lên tệp ứng dụng (.apk)":
-
-        st.markdown("### 📤 TẢI LÊN ỨNG DỤNG ANDROID")
-
-        uploaded_apk = st.file_uploader(
-            "Chọn tệp APK",
-            type=["apk"],
-            help="Chỉ phân tích tĩnh, không cài đặt hoặc thực thi APK."
+        st.markdown(
+            compact(f"""
+            <div class="brand">
+                {shield_svg(84, "#2f66e0", "#ffffff", BUG_ICON)}
+                <div class="brand-name">Malware<br>Detector</div>
+            </div>
+            <div class="nav-sep"></div>
+            """),
+            unsafe_allow_html=True
         )
 
-        st.caption(
-            "Chỉ sử dụng tệp bạn có quyền phân tích."
-        )
+        for name, icon in NAV_ITEMS:
 
-        if uploaded_apk is not None:
+            is_active = st.session_state.page == name
 
-            raw_bytes = uploaded_apk.getvalue()
+            if st.button(
+                f"{icon}  {name}",
+                key=f"nav_{name}",
+                type="primary" if is_active else "secondary"
+            ):
 
-            sha256_val = hashlib.sha256(
-                raw_bytes
-            ).hexdigest()
+                st.session_state.page = name
+                st.rerun()
 
-            st.markdown("### 📋 THÔNG TIN TỆP APK")
+        if st.session_state.page == "Phân tích":
 
-            c1, c2, c3 = st.columns(3)
-
-            c1.metric(
-                "Tên tệp",
-                uploaded_apk.name
+            st.markdown(
+                '<div class="nav-sep" style="margin-top:18px"></div>',
+                unsafe_allow_html=True
             )
 
-            c2.metric(
-                "Kích thước",
-                f"{len(raw_bytes) / 1024:.1f} KB"
+            model_label = st.selectbox(
+                "Mô hình phân tích",
+                list(MODELS.keys()),
+                key="model_label"
             )
 
-            c3.metric(
-                "Định dạng",
-                "Android APK"
+    return model_label
+
+
+# =========================================================
+# 10. TRANG PHÂN TÍCH
+# =========================================================
+
+def render_input_panel(model_label):
+
+    with st.container(border=True, key="panel_input"):
+
+        panel_title("Dữ liệu đầu vào", "📝")
+
+        tab_text, tab_file = st.tabs([
+            "⌨️  Nhập chuỗi Opcode",
+            "📄  Tải file"
+        ])
+
+        # --- Nhập chuỗi Opcode ---
+        with tab_text:
+
+            text = st.text_area(
+                "Chuỗi Opcode",
+                placeholder=(
+                    "Ví dụ: const/4 invoke-virtual "
+                    "move-result-object if-eqz return-void"
+                ),
+                height=210,
+                max_chars=10000,
+                label_visibility="collapsed",
+                key="opcode_text"
             )
 
-            st.markdown("**Mã SHA-256:**")
-
-            st.code(
-                sha256_val,
-                language="text"
+            st.caption(
+                "Mỗi dòng là một method, các opcode cách nhau bằng khoảng trắng."
             )
 
             if st.button(
-                "🚀 TRÍCH XUẤT OPCODE & PHÂN TÍCH",
+                "🔍  Phân tích",
                 type="primary",
-                use_container_width=True
+                key="btn_text"
             ):
 
-                with st.spinner(
-                    "Đang phân tích tĩnh APK..."
-                ):
+                if not text.strip():
 
-                    methods, source = (
-                        extract_opcode_methods_from_apk(
-                            raw_bytes
-                        )
-                    )
+                    st.session_state.result = None
 
-                    st.session_state.methods_data = methods
-
-                    st.session_state.extract_source = source
-
-    # -----------------------------------------------------
-    # NHẬP OPCODE THỦ CÔNG
-    # -----------------------------------------------------
-
-    else:
-
-        st.markdown("### ⌨️ NHẬP CHUỖI DALVIK OPCODE")
-
-        sample_text = st.text_area(
-            "Mỗi dòng tương ứng với một method:",
-            value=(
-                "const/4 invoke-virtual move-result-object "
-                "if-eqz return-void\n"
-                "new-instance invoke-direct const-string "
-                "invoke-virtual return"
-            ),
-            height=150
-        )
-
-        if st.button(
-            "🚀 PHÂN TÍCH CHUỖI OPCODE",
-            type="primary",
-            use_container_width=True
-        ):
-
-            methods = [
-                line.strip().split()
-                for line in sample_text.splitlines()
-                if line.strip()
-            ]
-
-            st.session_state.methods_data = methods
-
-            st.session_state.extract_source = (
-                "Nhập thủ công theo method"
-            )
-
-    # -----------------------------------------------------
-    # HIỂN THỊ KẾT QUẢ TRÍCH XUẤT
-    # -----------------------------------------------------
-
-    methods_data = st.session_state.methods_data
-
-    extract_source = st.session_state.extract_source
-
-    if methods_data:
-
-        st.divider()
-
-        st.subheader("1. Kết quả trích xuất Opcode")
-
-        total_ops = sum(
-            len(method) for method in methods_data
-        )
-
-        c1, c2, c3 = st.columns(3)
-
-        c1.metric(
-            "Số lượng Method",
-            len(methods_data)
-        )
-
-        c2.metric(
-            "Tổng số Opcode",
-            total_ops
-        )
-
-        c3.metric(
-            "Số lượng Method có dữ liệu",
-            sum(bool(method) for method in methods_data)
-        )
-
-        st.markdown("**Nguồn trích xuất:**")
-
-        st.info(extract_source)
-
-        preview_lines = [
-            f"[Method {i+1}] " + " ".join(method[:25])
-            for i, method in enumerate(methods_data[:5])
-        ]
-
-        st.code(
-            "\n".join(preview_lines),
-            language="text"
-        )
-
-        if "Mô phỏng" in extract_source:
-
-            st.warning(
-                "Dữ liệu Opcode đang được mô phỏng. "
-                "Đây chưa phải dữ liệu trích xuất thực tế từ APK."
-            )
-
-        st.divider()
-
-        # -------------------------------------------------
-        # PHÂN LOẠI
-        # -------------------------------------------------
-
-        st.subheader("2. Kết quả phân loại theo mô hình")
-
-        if not selected_models:
-
-            st.info(
-                "Hãy chọn ít nhất một mô hình ở thanh bên trái."
-            )
-
-        else:
-
-            cols = st.columns(len(selected_models))
-
-            for idx, model_label in enumerate(selected_models):
-
-                start_time = time.perf_counter()
-
-                if "ML Baseline" in model_label:
-
-                    label, prob, status = (
-                        predict_ml_baseline(methods_data)
-                    )
-
-                elif "BiLSTM" in model_label:
-
-                    label, prob, status = (
-                        predict_dl_model(
-                            methods_data,
-                            "BiLSTM"
-                        )
+                    st.warning(
+                        "Vui lòng nhập chuỗi opcode trước khi phân tích."
                     )
 
                 else:
 
-                    label, prob, status = (
-                        predict_dl_model(
-                            methods_data,
-                            "Transformer"
-                        )
+                    run_analysis(
+                        lambda: (
+                            parse_opcode_text(text),
+                            "Nhập thủ công theo method"
+                        ),
+                        model_label
                     )
 
-                elapsed_ms = (
-                    time.perf_counter() - start_time
-                ) * 1000
+        # --- Tải file ---
+        with tab_file:
 
-                is_simulated = (
-                    "Mô phỏng" in status
-                    or "Mô phỏng" in extract_source
+            uploaded = st.file_uploader(
+                "Chọn tệp",
+                type=["apk", "txt"],
+                label_visibility="collapsed",
+                help=(
+                    "APK: phân tích tĩnh, không cài đặt hay thực thi. "
+                    "TXT: mỗi dòng là một method."
+                )
+            )
+
+            raw_bytes = None
+
+            if uploaded is not None:
+
+                raw_bytes = uploaded.getvalue()
+
+                st.caption(
+                    f"SHA-256: `{hashlib.sha256(raw_bytes).hexdigest()}`"
                 )
 
-                if is_simulated:
+            if st.button(
+                "🔍  Phân tích",
+                type="primary",
+                key="btn_file",
+                disabled=uploaded is None
+            ):
 
-                    result_class = "unknown-text"
-                    result_icon = "⚠️"
-
-                elif label == 1:
-
-                    result_class = "danger-text"
-                    result_icon = "⚠️"
-
-                else:
-
-                    result_class = "safe-text"
-                    result_icon = "🛡️"
-
-                result_name = (
-                    "MALWARE"
-                    if label == 1
-                    else "BENIGN"
+                run_analysis(
+                    lambda: load_from_file(uploaded.name, raw_bytes),
+                    model_label
                 )
 
-                with cols[idx]:
 
-                    st.markdown(f"""
-                    <div class="result-card">
+def verdict_kind(result):
 
-                        <div class="result-title">
-                            {model_label}
-                        </div>
+    if result is None:
+        return "idle"
 
-                        <div class="result-value {result_class}">
-                            {result_icon} {result_name}
-                        </div>
+    if result["simulated"]:
+        return "warn"
 
-                        <div class="result-sub">
+    return "bad" if result["label"] == 1 else "safe"
 
-                            Xác suất mã độc:
-                            <b>{prob * 100:.2f}%</b>
 
-                            <br>
+def verdict_icon(kind, color):
 
-                            Thời gian suy luận:
-                            <b>{elapsed_ms:.2f} ms</b>
-
-                            <br>
-
-                            Trạng thái:
-                            {status}
-
-                        </div>
-
-                    </div>
-                    """, unsafe_allow_html=True)
-
-                    if is_simulated:
-
-                        st.warning(
-                            "Kết quả mô phỏng, "
-                            "không phải dự đoán từ mô hình đã huấn luyện."
-                        )
-
-        st.caption(
-            "Lưu ý: Chỉ kết quả từ pipeline và mô hình thật "
-            "mới được sử dụng làm kết quả phân tích thực tế."
+    if kind == "safe":
+        return (
+            f'<path d="M21 33 L29 41 L44 24" fill="none" stroke="{color}" '
+            f'stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>'
         )
 
+    if kind == "bad":
+        return (
+            f'<path d="M32 19 V35" stroke="{color}" stroke-width="5" '
+            f'stroke-linecap="round"/>'
+            f'<circle cx="32" cy="44" r="3" fill="{color}"/>'
+        )
 
-# =========================================================
-# TAB 2: SO SÁNH THỰC NGHIỆM
-# =========================================================
+    if kind == "warn":
+        return (
+            f'<text x="32" y="44" text-anchor="middle" font-size="28" '
+            f'font-weight="800" fill="{color}" '
+            f'font-family="Arial, sans-serif">?</text>'
+        )
 
-with tab_compare:
-
-    st.header("📊 So sánh hiệu suất các mô hình")
-
-    st.write(
-        "Bảng và biểu đồ được đọc từ thư mục "
-        "comparison/output."
+    return "".join(
+        f'<circle cx="{x}" cy="34" r="3" fill="{color}"/>'
+        for x in (22, 32, 42)
     )
 
-    csv_file = (
-        COMP_OUT / "comparison_results.csv"
-    )
 
-    chart_metrics = (
-        COMP_OUT / "metrics_comparison.png"
-    )
+VERDICT_COLORS = {
+    "idle": "#94a3b8",
+    "safe": "#10b981",
+    "bad": "#e11d48",
+    "warn": "#d97706",
+}
 
-    chart_time = (
-        COMP_OUT / "inference_time_comparison.png"
-    )
 
-    if csv_file.exists():
+def render_result_panel(result):
 
-        try:
+    kind = verdict_kind(result)
 
-            df_comp = pd.read_csv(csv_file)
-
-            st.subheader("📋 Bảng kết quả thực nghiệm")
-
-            st.dataframe(
-                df_comp,
-                use_container_width=True,
-                hide_index=True
-            )
-
-            st.divider()
-
-            st.subheader("📈 Biểu đồ so sánh")
-
-            c_left, c_right = st.columns(2)
-
-            if chart_metrics.exists():
-
-                c_left.image(
-                    str(chart_metrics),
-                    caption=(
-                        "So sánh Accuracy, Precision, "
-                        "Recall và F1-score"
-                    ),
-                    use_container_width=True
-                )
-
-            else:
-
-                c_left.info(
-                    "Chưa có biểu đồ metrics_comparison.png"
-                )
-
-            if chart_time.exists():
-
-                c_right.image(
-                    str(chart_time),
-                    caption=(
-                        "So sánh thời gian suy luận trung bình"
-                    ),
-                    use_container_width=True
-                )
-
-            else:
-
-                c_right.info(
-                    "Chưa có biểu đồ inference_time_comparison.png"
-                )
-
-        except Exception as error:
-
-            st.error(
-                f"Không thể đọc file kết quả: {error}"
-            )
-
-    
+    if kind == "idle":
+        title = "Chưa có kết quả"
+        sub = "Nhập dữ liệu rồi bấm Phân tích"
+    elif kind == "safe":
+        title = "An toàn"
+        sub = "Chương trình không phải là mã độc"
+    elif kind == "bad":
+        title = "Mã độc"
+        sub = "Phát hiện dấu hiệu mã độc"
     else:
+        guess = "nghi là mã độc" if result["label"] == 1 else "có vẻ an toàn"
+        title = "Mô phỏng"
+        sub = f"Kết quả minh họa ({guess}), chưa có mô hình thật"
 
-        st.warning(
-            "CHƯA CÓ DỮ LIỆU THỰC NGHIỆM",
-            icon="📊"
+    color = VERDICT_COLORS[kind]
+
+    if result is None:
+        model_text = confidence_text = time_text = "—"
+        note = ""
+    else:
+        model_text = escape(result["model"])
+        # Độ tin cậy = xác suất của lớp được dự đoán
+        confidence = max(result["prob"], 1 - result["prob"]) * 100
+        confidence_text = f'<span class="pill pill-{kind}">{confidence:.1f}%</span>'
+        time_text = f'{result["elapsed"]:.2f} giây'
+        note = (
+            f'Dữ liệu: {result["n_methods"]} method, {result["n_ops"]} opcode '
+            f'({escape(result["source"])})<br>'
+            f'Mô hình: {escape(result["status"])}'
         )
 
-        with st.container(border=True):
+    with st.container(border=True, key="panel_output"):
 
-            st.subheader("📊 Chưa có kết quả so sánh")
+        panel_title("Kết quả phân tích", "🛡️")
 
-            st.write(
-                "Hệ thống chưa tìm thấy file "
-                "`comparison_results.csv`."
-            )
-
-            st.write(
-                "Sau khi hoàn thành huấn luyện và đánh giá "
-                "các mô hình, bảng số liệu và biểu đồ sẽ "
-                "được hiển thị tự động tại khu vực này."
-            )
-
-            st.markdown("**Các chỉ số sẽ được trình bày:**")
-
-            col1, col2, col3, col4 = st.columns(4)
-
-            col1.metric("Accuracy", "Chưa có")
-            col2.metric("Precision", "Chưa có")
-            col3.metric("Recall", "Chưa có")
-            col4.metric("F1-score", "Chưa có")
-
-        st.info(
-            "Lưu ý: Không sử dụng dữ liệu mô phỏng thay cho "
-            "kết quả thực nghiệm chính thức."
+        st.markdown(
+            compact(f"""
+            <div class="verdict">
+                <div class="ring ring-{kind}">
+                    {shield_svg(70, "none", color, verdict_icon(kind, color), 3.5)}
+                </div>
+                <div>
+                    <div class="verdict-title c-{kind}">{title}</div>
+                    <div class="verdict-sub">{sub}</div>
+                </div>
+            </div>
+            <div class="detail">
+                <div class="detail-title">📊 Thông tin chi tiết</div>
+                <div class="detail-row"><span>Mô hình phân tích:</span><b>{model_text}</b></div>
+                <div class="detail-row"><span>Độ tin cậy:</span><b>{confidence_text}</b></div>
+                <div class="detail-row"><span>Thời gian xử lý:</span><b>{time_text}</b></div>
+                <div class="detail-note">{note}</div>
+            </div>
+            """),
+            unsafe_allow_html=True
         )
 
+
+def render_analysis_page(model_label):
+
+    page_header(
+        "Phát hiện mã độc dựa trên chuỗi Opcode",
+        "Nhập chuỗi opcode hoặc tải file để phân tích và xác định "
+        "chương trình có phải là mã độc hay không."
+    )
+
+    col_input, col_result = st.columns(2, gap="large")
+
+    # Cột trái chạy trước nên kết quả mới đã nằm trong session_state
+    # khi cột phải được vẽ.
+    with col_input:
+        render_input_panel(model_label)
+
+    with col_result:
+        render_result_panel(st.session_state.result)
 
 
 # =========================================================
-# 11. FOOTER
+# 11. TRANG THỐNG KÊ
 # =========================================================
 
-st.divider()
+def render_stats_page():
 
-st.markdown("""
-<div class="footer">
-    ANDROID MALWARE DETECTION • HAUI
-    <br>
-    Static Analysis | Dalvik Opcode |
-    Machine Learning | Deep Learning
-</div>
-""", unsafe_allow_html=True)
+    page_header(
+        "Thống kê và so sánh mô hình",
+        "Bảng và biểu đồ được đọc từ thư mục comparison/output."
+    )
+
+    csv_file = COMP_OUT / "comparison_results.csv"
+
+    if not csv_file.exists():
+
+        with st.container(border=True, key="panel_stats_empty"):
+
+            panel_title("Chưa có kết quả so sánh", "📊")
+
+            st.write(
+                "Chưa tìm thấy file `comparison_results.csv`. "
+                "Sau khi huấn luyện và đánh giá xong các mô hình, "
+                "bảng số liệu và biểu đồ sẽ hiển thị tại đây."
+            )
+
+            st.caption(
+                "Không dùng dữ liệu mô phỏng thay cho kết quả thực nghiệm chính thức."
+            )
+
+        return
+
+    try:
+        df_comp = pd.read_csv(csv_file)
+    except Exception as error:
+        st.error(f"Không thể đọc file kết quả: {error}")
+        return
+
+    with st.container(border=True, key="panel_stats_table"):
+
+        panel_title("Bảng kết quả thực nghiệm", "📋")
+
+        st.dataframe(df_comp, hide_index=True)
+
+    st.write("")
+
+    charts = [
+        (
+            COMP_OUT / "metrics_comparison.png",
+            "So sánh Accuracy, Precision, Recall và F1-score"
+        ),
+        (
+            COMP_OUT / "inference_time_comparison.png",
+            "So sánh thời gian suy luận trung bình"
+        ),
+    ]
+
+    columns = st.columns(2, gap="large")
+
+    for column, (path, caption) in zip(columns, charts):
+
+        with column:
+
+            if path.exists():
+                st.image(str(path), caption=caption)
+            else:
+                st.info(f"Chưa có biểu đồ {path.name}")
+
+
+# =========================================================
+# 12. TRANG GIỚI THIỆU
+# =========================================================
+
+def render_about_page():
+
+    page_header(
+        "Giới thiệu",
+        "Phát hiện mã độc Android bằng phân tích tĩnh chuỗi Dalvik Opcode."
+    )
+
+    with st.container(border=True, key="panel_about"):
+
+        panel_title("Cách hệ thống hoạt động", "ℹ️")
+
+        st.markdown(
+            """
+1. **Đầu vào:** tệp APK hoặc chuỗi Dalvik Opcode (mỗi dòng là một method).
+2. **Trích xuất:** lấy chuỗi opcode của từng method từ DEX bằng Androguard.
+3. **Mã hóa:** chuyển chuỗi opcode thành đặc trưng cho từng mô hình.
+4. **Phân loại:** mô hình trả về nhãn **An toàn** hoặc **Mã độc** kèm độ tin cậy.
+
+**Các mô hình:** ML Baseline (TF-IDF + Chi²), BiLSTM và Transformer.
+
+**Lưu ý:** hệ thống chỉ phân tích tĩnh, không cài đặt hay thực thi APK.
+Kết quả gắn nhãn *Mô phỏng* chỉ để minh họa giao diện, không phải dự đoán
+từ mô hình đã huấn luyện.
+            """
+        )
+
+        st.caption("Bài tập lớn An ninh mạng - HAUI")
+
+
+# =========================================================
+# 13. ĐIỀU HƯỚNG
+# =========================================================
+
+selected_model = render_sidebar()
+
+current_page = st.session_state.page
+
+if current_page == "Phân tích":
+    render_analysis_page(selected_model)
+
+elif current_page == "Thống kê":
+    render_stats_page()
+
+else:
+    render_about_page()

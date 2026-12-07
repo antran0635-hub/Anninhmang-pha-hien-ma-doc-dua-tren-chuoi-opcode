@@ -1,0 +1,4 @@
+model,group,accuracy,precision,recall,f1_score,roc_auc,fpr,fp,fn,inference_time_sec
+LR,ML Baseline,0.95,0.9090909090909091,1.0,0.9523809523809523,1.0,0.1,1.0,0.0,
+BiLSTM,Deep Learning,0.6,0.583333,0.7,0.636364,,,,,0.046063
+Transformer,Deep Learning,1.0,1.0,1.0,1.0,,,0.0,0.0,0.017076
