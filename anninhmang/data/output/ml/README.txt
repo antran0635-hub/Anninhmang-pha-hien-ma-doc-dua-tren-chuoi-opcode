@@ -8,6 +8,6 @@ Có 895 đặc trưng; k=min(1000,895)=895 nên không giảm chiều.
 Chọn LR theo F1/recall/precision validation, hòa thì theo thứ tự mô hình gốc. Fit lại classifier trên train+validation, giữ nguyên biến đổi; test cuối cùng.
 Dữ liệu giả lập, KHÔNG phải kết quả thực nghiệm APK thật. baseline_test.json có is_experiment_result=false và is_demo_result=true.
 Bộ gitnhom.rar trước đó chỉ có 1 benign APK, validation/test rỗng, không trộn vào demo. Xem real_data_audit.json (báo cáo kiểm tra trước).
-Khuyến nghị upload vào anninhmang/data/output/ml/synthetic_demo/ để không ghi đè dữ liệu thật hoặc bộ kiểm tra cũ. Chỉ thay thế ở ml/ nếu trưởng nhóm đồng ý; phải giữ ghi chú synthetic.
+Khuyến nghị upload vào anninhmang/data/output/ml/synthetic_demo/ để không ghi đè dữ liệu thật hoặc bộ kiểm tra cũ.
 Chạy lại bằng Python: python run_ml_demo.py --input-dir <thu_muc_dl> --output-dir <thu_muc_moi>
 Thư viện: numpy, scipy, pandas, scikit-learn. Thời gian chạy phụ thuộc máy.
