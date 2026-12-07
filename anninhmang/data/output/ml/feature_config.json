@@ -1,0 +1,60 @@
+{
+  "data_status": "SYNTHETIC_DEMO_ONLY",
+  "source": "https://github.com/antran0635-hub/Anninhmang-pha-hien-ma-doc-dua-tren-chuoi-opcode/tree/92a88b52d2ad5b22ad6bf6caed5d9b764ed6cc92/anninhmang/data/output/dl",
+  "ngram_n": 2,
+  "min_df": 1,
+  "chi2_k_requested": 1000,
+  "chi2_k_effective": 895,
+  "vocabulary_feature_count": 895,
+  "fit_on": [
+    "train"
+  ],
+  "transform_only": [
+    "validation",
+    "test"
+  ],
+  "label_mapping": {
+    "benign": 0,
+    "malware": 1
+  },
+  "padding_removed": true,
+  "method_boundary_crossing": false,
+  "source_sha256": {
+    "X_train_dl.npy": "092d8125ec58616fdb21f46f501db4fc3163b0dcf331ff2e107c8bd1a95e6032",
+    "y_train_dl.npy": "fbea163e61f866da806efafe331f330c28e6b25b9047f8efa979a2f667e8a345",
+    "X_validation_dl.npy": "730d15e953a10f46655736a301affe37cd71e257060adfe43d695bda13bcfdf9",
+    "y_validation_dl.npy": "345853906d6577d9422fc5c55ade2b522e34eaadb29ed2380020bf4884633bc6",
+    "X_test_dl.npy": "e2ab41068fd54ee788891bb9ce13101dddff7c7b0e0292b14cec71febdad9808",
+    "y_test_dl.npy": "345853906d6577d9422fc5c55ade2b522e34eaadb29ed2380020bf4884633bc6"
+  },
+  "versions": {
+    "numpy": "2.3.5",
+    "scipy": "1.17.0",
+    "sklearn": "1.8.0"
+  },
+  "split_shapes": {
+    "train": [
+      80,
+      895
+    ],
+    "validation": [
+      20,
+      895
+    ],
+    "test": [
+      20,
+      895
+    ]
+  },
+  "source_git_blob_sha1": {
+    "X_train_dl.npy": "db03f5db25cd179f739192044262e0512c1e7948",
+    "y_train_dl.npy": "b73eed481a33d35d562870f00b61316865a406d7",
+    "X_validation_dl.npy": "701b1fa6d898385dfc09abd0fa747ab0d8bd3e50",
+    "y_validation_dl.npy": "3ceab5b73023104e662c659649ddf060dfb8b430",
+    "X_test_dl.npy": "214f6e77256e48c9a5799bb4aa2ee50c636e5d28",
+    "y_test_dl.npy": "3ceab5b73023104e662c659649ddf060dfb8b430",
+    "vocabulary.json": "af6f2c0932a763d24f69e99bedd4320a3e6b9a3e",
+    "sequence_config.json": "b011c2d68f3267817bf9a144ec213da163e5efc4"
+  },
+  "source_json_note": "Token mapping and synthetic status read from GitHub; local JSON inputs reconstructed with only fields used by script, not byte-identical to source JSON."
+}
