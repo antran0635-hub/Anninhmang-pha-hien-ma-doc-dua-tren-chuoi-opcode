@@ -1,9 +1,19 @@
 import hashlib
+import hmac
+import io
 import json
+import logging
+import os
 import pickle
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import time
+import zipfile
+from collections import deque
 from html import escape
 from pathlib import Path
 
@@ -77,7 +87,9 @@ footer,
 .block-container {
     padding-top: 2.2rem;
     padding-bottom: 2rem;
-    max-width: 1250px;
+    padding-left: 3rem;
+    padding-right: 3rem;
+    max-width: 1750px;
 }
 
 /* SIDEBAR */
@@ -103,15 +115,14 @@ footer,
 
 .brand {
     text-align: center;
-    padding: 6px 0 14px;
+    padding: 14px 0 18px;
 }
 
 .brand-name {
     color: #ffffff;
-    font-size: 22px;
+    font-size: 28px;
     font-weight: 800;
     line-height: 1.2;
-    margin-top: 12px;
 }
 
 .nav-sep {
@@ -126,12 +137,16 @@ div[data-testid="stButton"] {
     width: 100%;
 }
 
+[data-testid="stElementContainer"]:has([data-testid="stButton"]) {
+    width: 100% !important;
+}
+
 .stButton > button {
     width: 100%;
-    min-height: 48px;
-    border-radius: 10px;
+    min-height: 58px;
+    border-radius: 12px;
     font-weight: 700;
-    font-size: 16px;
+    font-size: 19px;
 }
 
 .stButton > button[kind="primary"],
@@ -159,9 +174,9 @@ div[data-testid="stButton"] {
     color: #cfdcf5;
     border: none;
     justify-content: flex-start;
-    padding: 0 16px;
-    min-height: 46px;
-    font-size: 17px;
+    padding: 0 18px;
+    min-height: 54px;
+    font-size: 19px;
     font-weight: 600;
 }
 
@@ -186,20 +201,20 @@ div[data-testid="stButton"] {
     display: flex;
     align-items: center;
     gap: 22px;
-    margin-bottom: 26px;
+    margin-bottom: 30px;
 }
 
 .hero-title {
     color: var(--text);
-    font-size: 34px;
+    font-size: 40px;
     font-weight: 800;
     line-height: 1.2;
 }
 
 .hero-sub {
     color: var(--muted);
-    font-size: 16px;
-    margin-top: 6px;
+    font-size: 18px;
+    margin-top: 8px;
 }
 
 /* KHUNG NỘI DUNG */
@@ -209,7 +224,12 @@ div[data-testid="stButton"] {
     border: 1px solid var(--line) !important;
     border-radius: 16px !important;
     box-shadow: 0 4px 14px rgba(27, 52, 112, 0.06);
-    padding: 8px 10px;
+    padding: 16px 24px 24px;
+}
+
+.st-key-panel_input,
+.st-key-panel_output {
+    min-height: 740px;
 }
 
 [class*="st-key-panel"] p,
@@ -222,59 +242,60 @@ div[data-testid="stButton"] {
     align-items: center;
     gap: 10px;
     color: var(--text);
-    font-size: 19px;
+    font-size: 25px;
     font-weight: 800;
-    padding-bottom: 12px;
-    margin-bottom: 14px;
+    padding-bottom: 16px;
+    margin-bottom: 18px;
     border-bottom: 1px solid var(--line);
-}
-
-.panel-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
-    background: #e6eefc;
-    font-size: 17px;
 }
 
 /* TAB DẠNG NÚT */
 
+[data-testid="stTabs"] [role="tablist"],
 [data-baseweb="tab-list"] {
-    gap: 10px;
+    gap: 12px;
 }
 
-[data-baseweb="tab-highlight"],
-[data-baseweb="tab-border"] {
+[data-testid="stTabs"] [role="tablist"]::after {
     display: none;
 }
 
-button[data-baseweb="tab"] {
-    background: #eef2f9;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 10px 18px;
-    height: auto;
+[data-testid="stTab"] .react-aria-SelectionIndicator,
+[data-baseweb="tab-highlight"],
+[data-baseweb="tab-border"] {
+    display: none !important;
 }
 
+[data-testid="stTab"],
+button[data-baseweb="tab"] {
+    background: #eef2f9 !important;
+    border: 1px solid var(--line) !important;
+    border-radius: 12px !important;
+    padding: 12px 26px !important;
+    height: auto !important;
+}
+
+[data-testid="stTab"] p,
 button[data-baseweb="tab"] p {
     color: #334155 !important;
+    font-size: 19px;
     font-weight: 700;
 }
 
+[data-testid="stTab"][aria-selected="true"],
 button[data-baseweb="tab"][aria-selected="true"] {
-    background: var(--blue);
-    border-color: var(--blue);
+    background: var(--blue) !important;
+    border-color: var(--blue) !important;
 }
 
+[data-testid="stTab"][aria-selected="true"] p,
 button[data-baseweb="tab"][aria-selected="true"] p {
     color: #ffffff !important;
 }
 
+[data-testid="stTabPanel"],
 [data-baseweb="tab-panel"] {
-    padding-top: 14px;
+    padding-top: 18px;
 }
 
 /* Ô NHẬP */
@@ -293,7 +314,8 @@ button[data-baseweb="tab"][aria-selected="true"] p {
     background: #ffffff !important;
     color: var(--text) !important;
     font-family: Consolas, "Courier New", monospace;
-    font-size: 14px;
+    font-size: 17px;
+    line-height: 1.6;
 }
 
 .stTextArea textarea::placeholder {
@@ -326,15 +348,15 @@ button[data-baseweb="tab"][aria-selected="true"] p {
 .verdict {
     display: flex;
     align-items: center;
-    gap: 26px;
-    padding: 6px 6px 22px;
+    gap: 36px;
+    padding: 14px 6px 34px;
 }
 
 .ring {
-    width: 128px;
-    height: 128px;
+    width: 170px;
+    height: 170px;
     border-radius: 50%;
-    border: 9px solid;
+    border: 11px solid;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -347,15 +369,15 @@ button[data-baseweb="tab"][aria-selected="true"] p {
 .ring-idle { background: #f1f5f9; border-color: #e2e8f0; }
 
 .verdict-title {
-    font-size: 38px;
+    font-size: 54px;
     font-weight: 800;
     line-height: 1.1;
 }
 
 .verdict-sub {
     color: #334155;
-    font-size: 15px;
-    margin-top: 6px;
+    font-size: 19px;
+    margin-top: 10px;
 }
 
 .c-safe { color: #0fa974; }
@@ -365,23 +387,23 @@ button[data-baseweb="tab"][aria-selected="true"] p {
 
 .detail {
     border-top: 1px solid var(--line);
-    padding-top: 18px;
+    padding-top: 26px;
 }
 
 .detail-title {
     color: var(--text);
-    font-size: 18px;
+    font-size: 24px;
     font-weight: 800;
-    margin-bottom: 10px;
+    margin-bottom: 14px;
 }
 
 .detail-row {
     display: grid;
     grid-template-columns: 1fr 1fr;
     align-items: center;
-    padding: 7px 0;
+    padding: 13px 0;
     color: #334155;
-    font-size: 16px;
+    font-size: 20px;
 }
 
 .detail-row b {
@@ -391,7 +413,7 @@ button[data-baseweb="tab"][aria-selected="true"] p {
 
 .pill {
     display: inline-block;
-    padding: 3px 14px;
+    padding: 4px 18px;
     border-radius: 999px;
     font-weight: 700;
 }
@@ -403,10 +425,34 @@ button[data-baseweb="tab"][aria-selected="true"] p {
 
 .detail-note {
     color: var(--muted);
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1.7;
-    margin-top: 10px;
+    margin-top: 14px;
     overflow-wrap: anywhere;
+}
+
+.side-user {
+    color: #cfdcf5;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    padding: 0 4px 8px;
+}
+
+/* Ô NHẬP MẬT KHẨU */
+
+.stTextInput [data-baseweb="input"],
+.stTextInput [data-baseweb="base-input"] {
+    background: #ffffff !important;
+    border-radius: 10px;
+}
+
+.stTextInput [data-baseweb="input"] {
+    border: 1px solid #c9d4e6;
+}
+
+.stTextInput input {
+    background: #ffffff !important;
+    color: var(--text) !important;
 }
 
 </style>
@@ -418,16 +464,6 @@ button[data-baseweb="tab"][aria-selected="true"] p {
 # =========================================================
 
 SHIELD_PATH = "M32 4 L56 13 V32 C56 46 46 56 32 61 C18 56 8 46 8 32 V13 Z"
-
-BUG_ICON = (
-    '<g fill="#fff" stroke="#fff" stroke-width="2.4" stroke-linecap="round">'
-    '<ellipse cx="32" cy="37" rx="8" ry="11" stroke="none"/>'
-    '<circle cx="32" cy="23" r="4.5" stroke="none"/>'
-    '<path fill="none" d="M24 31 L18 27 M24 38 L17 38 M25 45 L19 49 '
-    'M40 31 L46 27 M40 38 L47 38 M39 45 L45 49 M29 19 L26 15 M35 19 L38 15"/>'
-    '</g>'
-)
-
 
 def compact(markup):
     """Bỏ thụt lề và dòng trống để Markdown không hiểu nhầm HTML là code block."""
@@ -448,7 +484,6 @@ def page_header(title, subtitle):
     st.markdown(
         compact(f"""
         <div class="hero">
-            <div>{shield_svg(76, "#2f66e0", "#cfe0ff", BUG_ICON)}</div>
             <div>
                 <div class="hero-title">{title}</div>
                 <div class="hero-sub">{subtitle}</div>
@@ -459,50 +494,498 @@ def page_header(title, subtitle):
     )
 
 
-def panel_title(text, icon):
+def panel_title(text):
     st.markdown(
-        f'<div class="panel-title"><span class="panel-icon">{icon}</span>{text}</div>',
+        f'<div class="panel-title">{text}</div>',
         unsafe_allow_html=True
     )
+
+
+def stretch_button(*args, **kwargs):
+    """Nút rộng hết khung; tương thích cả bản Streamlit cũ lẫn mới."""
+
+    try:
+        return st.button(*args, width="stretch", **kwargs)
+    except TypeError:
+        return st.button(*args, use_container_width=True, **kwargs)
+
+
+# =========================================================
+# 4B. BẢO MẬT: CẤU HÌNH, XÁC THỰC, GIỚI HẠN, KIỂM TRA FILE
+# =========================================================
+
+logger = logging.getLogger("malware_app")
+
+
+class UserFacingError(Exception):
+    """Lỗi có thông báo an toàn để hiển thị trực tiếp cho người dùng."""
+
+
+def get_secret(key, default=None):
+    """Đọc .streamlit/secrets.toml; thiếu file hoặc thiếu khóa thì dùng mặc định."""
+
+    try:
+        return st.secrets[key]
+    except Exception:
+        return default
+
+
+# --- Cấu hình: chỉnh trong secrets.toml, không cần sửa code ---
+
+REQUIRE_AUTH = bool(get_secret("require_auth", True))
+
+USER_LIMIT_PER_HOUR = int(get_secret("user_limit_per_hour", 20))
+GLOBAL_LIMIT_PER_HOUR = int(get_secret("global_limit_per_hour", 300))
+MAX_CONCURRENT_EXTRACT = int(get_secret("max_concurrent_extract", 2))
+
+EXTRACT_TIMEOUT_S = int(get_secret("extract_timeout_s", 90))
+WORKER_MEM_MB = int(get_secret("worker_mem_mb", 2048))
+
+MAX_APK_BYTES = int(float(get_secret("max_upload_mb", 50)) * 1024 * 1024)
+MAX_TXT_BYTES = 1 * 1024 * 1024
+
+MAX_ZIP_ENTRIES = 20000
+MAX_UNCOMPRESSED_BYTES = 600 * 1024 * 1024
+MAX_ZIP_RATIO = 150
+
+MAX_TOKENS = 200_000
+MAX_TOKEN_LEN = 64
+MAX_RESULT_BYTES = 64 * 1024 * 1024
+
+
+# --- Giới hạn tần suất ---
+
+class RateLimiter:
+    """Cửa sổ trượt trong bộ nhớ, dùng chung cho mọi phiên của một tiến trình."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._hits = {}
+
+    def _recent(self, key, window_s, now):
+        hits = self._hits.setdefault(key, deque())
+
+        while hits and now - hits[0] > window_s:
+            hits.popleft()
+
+        return hits
+
+    def allow(self, key, limit, window_s):
+        """Ghi nhận một lượt. Trả về 0 nếu được phép, ngược lại là số giây phải chờ."""
+
+        now = time.time()
+
+        with self._lock:
+
+            hits = self._recent(key, window_s, now)
+
+            if len(hits) >= limit:
+                return int(window_s - (now - hits[0])) + 1
+
+            hits.append(now)
+
+            return 0
+
+    def retry_after(self, key, limit, window_s):
+        """Như allow nhưng không ghi nhận lượt mới."""
+
+        now = time.time()
+
+        with self._lock:
+
+            hits = self._recent(key, window_s, now)
+
+            if len(hits) >= limit:
+                return int(window_s - (now - hits[0])) + 1
+
+            return 0
+
+    def record(self, key, window_s):
+        now = time.time()
+
+        with self._lock:
+            self._recent(key, window_s, now).append(now)
+
+
+@st.cache_resource
+def get_limiter():
+    return RateLimiter()
+
+
+@st.cache_resource
+def get_extract_slots():
+    """Số APK được trích xuất đồng thời trên toàn hệ thống."""
+
+    return threading.BoundedSemaphore(MAX_CONCURRENT_EXTRACT)
+
+
+def current_user_id():
+    """Định danh dùng để tính hạn mức: email > IP (sau proxy) > phiên."""
+
+    user = getattr(st, "user", None)
+
+    if user is not None and getattr(user, "is_logged_in", False):
+
+        email = str(getattr(user, "email", "") or "").lower()
+
+        if email:
+            return f"email:{email}"
+
+    try:
+        # Chỉ đáng tin khi app nằm sau reverse proxy tự ghi đè header này (Caddy làm vậy).
+        forwarded = st.context.headers.get("X-Forwarded-For", "")
+
+        if forwarded:
+            return "ip:" + forwarded.split(",")[0].strip()
+
+    except Exception:
+        pass
+
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        ctx = get_script_run_ctx()
+
+        if ctx is not None:
+            return f"session:{ctx.session_id}"
+
+    except Exception:
+        pass
+
+    return "session:unknown"
+
+
+def check_quota():
+    limiter = get_limiter()
+
+    wait = limiter.allow(
+        f"quota:{current_user_id()}",
+        USER_LIMIT_PER_HOUR,
+        3600
+    )
+
+    if wait:
+        raise UserFacingError(
+            f"Bạn đã dùng hết {USER_LIMIT_PER_HOUR} lượt phân tích trong giờ này. "
+            f"Vui lòng thử lại sau khoảng {wait // 60 + 1} phút."
+        )
+
+    wait = limiter.allow("quota:global", GLOBAL_LIMIT_PER_HOUR, 3600)
+
+    if wait:
+        raise UserFacingError(
+            "Hệ thống đang quá tải, vui lòng thử lại sau ít phút."
+        )
+
+
+# --- Kiểm tra dữ liệu đầu vào ---
+
+def validate_apk(raw):
+    """Chặn tệp giả APK, tệp hỏng và zip bomb trước khi đưa cho parser."""
+
+    if len(raw) > MAX_APK_BYTES:
+        raise UserFacingError(
+            f"Tệp APK vượt quá giới hạn {MAX_APK_BYTES // (1024 * 1024)} MB."
+        )
+
+    # APK thực chất là tệp ZIP nên phải bắt đầu bằng chữ ký PK\x03\x04.
+    if raw[:4] != b"PK\x03\x04":
+        raise UserFacingError("Tệp không phải APK hợp lệ.")
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            entries = archive.infolist()
+    except Exception:
+        raise UserFacingError("Tệp APK bị hỏng hoặc không đọc được.") from None
+
+    if len(entries) > MAX_ZIP_ENTRIES:
+        raise UserFacingError("APK chứa quá nhiều tệp bên trong.")
+
+    names = [entry.filename for entry in entries]
+
+    if any(
+        name.startswith(("/", "\\")) or ".." in name.replace("\\", "/").split("/")
+        for name in names
+    ):
+        raise UserFacingError("APK chứa đường dẫn không an toàn.")
+
+    unpacked = sum(entry.file_size for entry in entries)
+    packed = sum(entry.compress_size for entry in entries)
+
+    if unpacked > MAX_UNCOMPRESSED_BYTES or (
+        unpacked > 50 * 1024 * 1024 and unpacked > max(packed, 1) * MAX_ZIP_RATIO
+    ):
+        raise UserFacingError("APK có kích thước giải nén bất thường.")
+
+    has_manifest = "AndroidManifest.xml" in names
+    has_dex = any(re.fullmatch(r"classes\d*\.dex", name) for name in names)
+
+    if not (has_manifest and has_dex):
+        raise UserFacingError(
+            "Không tìm thấy AndroidManifest.xml hoặc classes.dex trong tệp."
+        )
+
+
+# --- Xác thực người dùng ---
+
+def require_login():
+    """Chặn toàn bộ app cho tới khi đăng nhập (trừ khi require_auth = false)."""
+
+    if not REQUIRE_AUTH:
+        return
+
+    # Cách 1: đăng nhập OIDC (ví dụ Google) bằng st.login, cần Streamlit >= 1.42.
+    if get_secret("auth") is not None:
+
+        if not hasattr(st, "login"):
+
+            st.error("Cần Streamlit >= 1.42 (và gói Authlib) để dùng đăng nhập Google.")
+            st.stop()
+
+        user = st.user
+
+        if getattr(user, "is_logged_in", False):
+
+            email = str(getattr(user, "email", "") or "").lower()
+            allowed = [str(item).lower() for item in (get_secret("allowed_emails") or [])]
+
+            denied = (
+                getattr(user, "email_verified", True) is False
+                or (allowed and email not in allowed)
+            )
+
+            if denied:
+
+                page_header("Đăng nhập", "Tài khoản này chưa được cấp quyền sử dụng hệ thống.")
+                stretch_button("Đăng xuất", key="btn_denied_logout", on_click=st.logout)
+                st.stop()
+
+            return
+
+        page_header("Đăng nhập", "Đăng nhập để sử dụng hệ thống phát hiện mã độc.")
+
+        provider = get_secret("auth_provider")
+
+        with st.container(border=True, key="panel_login"):
+
+            panel_title("Đăng nhập")
+
+            st.write("Dùng tài khoản Google của bạn để tiếp tục.")
+
+            stretch_button(
+                "Đăng nhập bằng Google",
+                type="primary",
+                key="btn_login_google",
+                on_click=st.login,
+                args=(provider,) if provider else ()
+            )
+
+        st.stop()
+
+    # Cách 2: một mật khẩu chung, chỉ nên dùng khi demo.
+    password = get_secret("app_password")
+
+    if password:
+
+        if st.session_state.get("authed"):
+            return
+
+        page_header("Đăng nhập", "Nhập mật khẩu để sử dụng hệ thống phát hiện mã độc.")
+
+        limiter = get_limiter()
+        who = current_user_id()
+
+        with st.container(border=True, key="panel_login"):
+
+            panel_title("Đăng nhập")
+
+            typed = st.text_input(
+                "Mật khẩu",
+                type="password",
+                placeholder="Mật khẩu",
+                label_visibility="collapsed",
+                key="login_password"
+            )
+
+            if stretch_button("Đăng nhập", type="primary", key="btn_login_password"):
+
+                wait = max(
+                    limiter.retry_after(f"pwfail:{who}", 5, 600),
+                    limiter.retry_after("pwfail:all", 50, 600)
+                )
+
+                if wait:
+
+                    st.error(
+                        f"Quá nhiều lần thử sai. Thử lại sau {wait // 60 + 1} phút."
+                    )
+
+                elif hmac.compare_digest(
+                    typed.encode("utf-8"),
+                    str(password).encode("utf-8")
+                ):
+
+                    st.session_state.authed = True
+                    st.rerun()
+
+                else:
+
+                    limiter.record(f"pwfail:{who}", 600)
+                    limiter.record("pwfail:all", 600)
+
+                    time.sleep(1)
+
+                    st.error("Mật khẩu không đúng.")
+
+        st.stop()
+
+    # Chưa cấu hình gì: từ chối thay vì để app mở công khai.
+    st.error(
+        "Chưa cấu hình xác thực. Thêm mục [auth] hoặc app_password vào "
+        ".streamlit/secrets.toml. Khi chạy thử nội bộ có thể đặt require_auth = false."
+    )
+    st.stop()
+
+
+def render_account_box():
+    """Hiển thị tài khoản đang đăng nhập và nút đăng xuất ở sidebar."""
+
+    user = getattr(st, "user", None)
+
+    if user is not None and getattr(user, "is_logged_in", False):
+
+        email = str(getattr(user, "email", "") or "")
+
+        st.markdown(
+            '<div class="nav-sep" style="margin-top:18px"></div>'
+            f'<div class="side-user">👤 {escape(email)}</div>',
+            unsafe_allow_html=True
+        )
+
+        stretch_button("🚪  Đăng xuất", key="btn_logout", on_click=st.logout)
+
+    elif st.session_state.get("authed"):
+
+        st.markdown(
+            '<div class="nav-sep" style="margin-top:18px"></div>',
+            unsafe_allow_html=True
+        )
+
+        if stretch_button("🚪  Đăng xuất", key="btn_logout_password"):
+
+            st.session_state.authed = False
+            st.rerun()
 
 
 # =========================================================
 # 5. TRÍCH XUẤT OPCODE
 # =========================================================
 
+WORKER_SCRIPT = Path(__file__).resolve().parent / "extract_worker.py"
+
+# Biến môi trường được chuyển cho tiến trình con (không chuyển secrets/API key).
+WORKER_ENV_KEYS = (
+    "PATH",
+    "SYSTEMROOT",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "LD_LIBRARY_PATH",
+)
+
+
 def extract_opcode_methods_from_apk(apk_bytes):
+    """Trích xuất opcode trong tiến trình con tách biệt, có timeout và giới hạn RAM."""
 
-    with tempfile.NamedTemporaryFile(
-        delete=False,
-        suffix=".apk"
-    ) as tmp:
+    slots = get_extract_slots()
 
-        tmp.write(apk_bytes)
-        tmp_path = Path(tmp.name)
+    if not slots.acquire(blocking=False):
+
+        raise UserFacingError(
+            "Hệ thống đang xử lý nhiều tệp APK, vui lòng thử lại sau ít phút."
+        )
+
+    work_dir = Path(tempfile.mkdtemp(prefix="apk_"))
 
     try:
 
-        # Giữ import theo cấu trúc code ban đầu.
-        from src.opcode_extractor import extract_apk_opcodes
+        apk_path = work_dir / "sample.apk"
+        out_path = work_dir / "result.json"
 
-        records = extract_apk_opcodes(str(tmp_path))
+        apk_path.write_bytes(apk_bytes)
 
-        methods = [
-            record["opcodes"]
-            for record in records
-            if record.get("opcodes")
-        ]
+        env = {
+            key: os.environ[key]
+            for key in WORKER_ENV_KEYS
+            if key in os.environ
+        }
 
-        if methods:
-            return methods, "Pipeline thật (Androguard)"
+        env.update({
+            "TMPDIR": str(work_dir),
+            "TEMP": str(work_dir),
+            "TMP": str(work_dir),
+            "PYTHONIOENCODING": "utf-8",
+            "WORKER_MEM_MB": str(WORKER_MEM_MB),
+            "WORKER_CPU_S": str(EXTRACT_TIMEOUT_S),
+        })
 
-    except Exception as error:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(WORKER_SCRIPT),
+                str(FE_DIR),
+                str(apk_path),
+                str(out_path)
+            ],
+            cwd=str(work_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=EXTRACT_TIMEOUT_S,
+            check=False
+        )
 
-        error_message = str(error)
+        if (
+            out_path.exists()
+            and out_path.stat().st_size <= MAX_RESULT_BYTES
+        ):
+
+            data = json.loads(out_path.read_text(encoding="utf-8"))
+
+            methods = [
+                method
+                for method in data.get("methods", [])
+                if method
+            ]
+
+            if data.get("ok") and methods:
+
+                source = "Pipeline thật (Androguard)"
+
+                if data.get("truncated"):
+                    source += " - đã giới hạn số lượng"
+
+                return methods, source
+
+        logger.warning(
+            "Trích xuất opcode thất bại (mã thoát %s): %s",
+            completed.returncode,
+            completed.stderr[-300:]
+        )
+
+    except subprocess.TimeoutExpired:
+
+        raise UserFacingError(
+            f"Phân tích APK vượt quá {EXTRACT_TIMEOUT_S} giây nên đã bị dừng."
+        ) from None
 
     finally:
 
-        tmp_path.unlink(missing_ok=True)
+        slots.release()
+
+        # Xóa tệp tạm ngay sau khi xử lý xong.
+        shutil.rmtree(work_dir, ignore_errors=True)
 
     # DỮ LIỆU MINH HỌA KHI PIPELINE CHƯA HOẠT ĐỘNG
 
@@ -734,29 +1217,59 @@ MODELS = {
 
 def parse_opcode_text(text):
     """Mỗi dòng là một method, các opcode cách nhau bằng khoảng trắng."""
-    return [
+
+    methods = [
         line.split()
         for line in text.splitlines()
         if line.strip()
     ]
 
+    if sum(len(method) for method in methods) > MAX_TOKENS:
+
+        raise UserFacingError(
+            f"Chuỗi opcode quá dài (tối đa {MAX_TOKENS:,} opcode)."
+        )
+
+    if any(
+        len(token) > MAX_TOKEN_LEN
+        for method in methods
+        for token in method
+    ):
+
+        raise UserFacingError("Có opcode quá dài hoặc không hợp lệ.")
+
+    return methods
+
 
 def load_from_file(file_name, raw_bytes):
+
     if file_name.lower().endswith(".apk"):
+
+        validate_apk(raw_bytes)
+
         return extract_opcode_methods_from_apk(raw_bytes)
 
+    if len(raw_bytes) > MAX_TXT_BYTES:
+
+        raise UserFacingError(
+            f"Tệp văn bản vượt quá giới hạn {MAX_TXT_BYTES // (1024 * 1024)} MB."
+        )
+
     text = raw_bytes.decode("utf-8", errors="ignore")
+
     return parse_opcode_text(text), "Tệp văn bản Opcode"
 
 
 def run_analysis(load_fn, model_label):
-    """Nạp dữ liệu -> dự đoán -> lưu kết quả vào session_state."""
+    """Kiểm tra hạn mức -> nạp dữ liệu -> dự đoán -> lưu kết quả vào session_state."""
 
     st.session_state.result = None
 
     start_time = time.perf_counter()
 
     try:
+
+        check_quota()
 
         with st.spinner("Đang phân tích..."):
 
@@ -792,9 +1305,19 @@ def run_analysis(load_fn, model_label):
                 "elapsed": time.perf_counter() - start_time,
             }
 
-    except Exception as error:
+    except UserFacingError as error:
 
-        st.error(f"Không thể phân tích: {error}")
+        st.warning(str(error))
+
+    except Exception:
+
+        # Chi tiết lỗi chỉ ghi vào log máy chủ, không hiển thị cho người dùng.
+        logger.exception("Phân tích thất bại")
+
+        st.error(
+            "Không thể phân tích dữ liệu này. "
+            "Vui lòng thử lại hoặc dùng tệp khác."
+        )
 
 
 # =========================================================
@@ -823,7 +1346,6 @@ def render_sidebar():
         st.markdown(
             compact(f"""
             <div class="brand">
-                {shield_svg(84, "#2f66e0", "#ffffff", BUG_ICON)}
                 <div class="brand-name">Malware<br>Detector</div>
             </div>
             <div class="nav-sep"></div>
@@ -835,7 +1357,7 @@ def render_sidebar():
 
             is_active = st.session_state.page == name
 
-            if st.button(
+            if stretch_button(
                 f"{icon}  {name}",
                 key=f"nav_{name}",
                 type="primary" if is_active else "secondary"
@@ -857,6 +1379,8 @@ def render_sidebar():
                 key="model_label"
             )
 
+        render_account_box()
+
     return model_label
 
 
@@ -868,7 +1392,7 @@ def render_input_panel(model_label):
 
     with st.container(border=True, key="panel_input"):
 
-        panel_title("Dữ liệu đầu vào", "📝")
+        panel_title("Dữ liệu đầu vào")
 
         tab_text, tab_file = st.tabs([
             "⌨️  Nhập chuỗi Opcode",
@@ -884,7 +1408,7 @@ def render_input_panel(model_label):
                     "Ví dụ: const/4 invoke-virtual "
                     "move-result-object if-eqz return-void"
                 ),
-                height=210,
+                height=380,
                 max_chars=10000,
                 label_visibility="collapsed",
                 key="opcode_text"
@@ -894,7 +1418,7 @@ def render_input_panel(model_label):
                 "Mỗi dòng là một method, các opcode cách nhau bằng khoảng trắng."
             )
 
-            if st.button(
+            if stretch_button(
                 "🔍  Phân tích",
                 type="primary",
                 key="btn_text"
@@ -941,7 +1465,7 @@ def render_input_panel(model_label):
                     f"SHA-256: `{hashlib.sha256(raw_bytes).hexdigest()}`"
                 )
 
-            if st.button(
+            if stretch_button(
                 "🔍  Phân tích",
                 type="primary",
                 key="btn_file",
@@ -1038,13 +1562,13 @@ def render_result_panel(result):
 
     with st.container(border=True, key="panel_output"):
 
-        panel_title("Kết quả phân tích", "🛡️")
+        panel_title("Kết quả phân tích")
 
         st.markdown(
             compact(f"""
             <div class="verdict">
                 <div class="ring ring-{kind}">
-                    {shield_svg(70, "none", color, verdict_icon(kind, color), 3.5)}
+                    {shield_svg(92, "none", color, verdict_icon(kind, color), 3.5)}
                 </div>
                 <div>
                     <div class="verdict-title c-{kind}">{title}</div>
@@ -1052,7 +1576,7 @@ def render_result_panel(result):
                 </div>
             </div>
             <div class="detail">
-                <div class="detail-title">📊 Thông tin chi tiết</div>
+                <div class="detail-title">Thông tin chi tiết</div>
                 <div class="detail-row"><span>Mô hình phân tích:</span><b>{model_text}</b></div>
                 <div class="detail-row"><span>Độ tin cậy:</span><b>{confidence_text}</b></div>
                 <div class="detail-row"><span>Thời gian xử lý:</span><b>{time_text}</b></div>
@@ -1099,7 +1623,7 @@ def render_stats_page():
 
         with st.container(border=True, key="panel_stats_empty"):
 
-            panel_title("Chưa có kết quả so sánh", "📊")
+            panel_title("Chưa có kết quả so sánh")
 
             st.write(
                 "Chưa tìm thấy file `comparison_results.csv`. "
@@ -1121,7 +1645,7 @@ def render_stats_page():
 
     with st.container(border=True, key="panel_stats_table"):
 
-        panel_title("Bảng kết quả thực nghiệm", "📋")
+        panel_title("Bảng kết quả thực nghiệm")
 
         st.dataframe(df_comp, hide_index=True)
 
@@ -1163,7 +1687,7 @@ def render_about_page():
 
     with st.container(border=True, key="panel_about"):
 
-        panel_title("Cách hệ thống hoạt động", "ℹ️")
+        panel_title("Cách hệ thống hoạt động")
 
         st.markdown(
             """
@@ -1186,6 +1710,8 @@ từ mô hình đã huấn luyện.
 # =========================================================
 # 13. ĐIỀU HƯỚNG
 # =========================================================
+
+require_login()
 
 selected_model = render_sidebar()
 
