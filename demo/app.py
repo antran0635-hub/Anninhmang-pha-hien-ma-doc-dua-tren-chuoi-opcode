@@ -946,6 +946,8 @@ def extract_opcode_methods_from_apk(apk_bytes):
             check=False
         )
 
+        data = {}
+
         if (
             out_path.exists()
             and out_path.stat().st_size <= MAX_RESULT_BYTES
@@ -969,9 +971,10 @@ def extract_opcode_methods_from_apk(apk_bytes):
                 return methods, source
 
         logger.warning(
-            "Trích xuất opcode thất bại (mã thoát %s): %s",
+            "Trích xuất opcode thất bại (mã thoát %s, lỗi %s): %s",
             completed.returncode,
-            completed.stderr[-300:]
+            data.get("error"),
+            completed.stderr[-1500:]
         )
 
     except subprocess.TimeoutExpired:
