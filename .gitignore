@@ -4,6 +4,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
-
+*.apk
 .streamlit/secrets.toml
 secrets.toml

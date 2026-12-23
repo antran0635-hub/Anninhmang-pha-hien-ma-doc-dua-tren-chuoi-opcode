@@ -33,7 +33,7 @@ FE_DIR = ROOT_DIR / "anninhmang"
 ML_DIR = ROOT_DIR / "Android-Malware-ML-Baseline"
 DL_DIR = ROOT_DIR / "Android-Malware-DL-Baseline"
 
-COMP_OUT = ROOT_DIR / "comparison" / "output"
+COMP_OUT = ROOT_DIR / "comparison" / "output_real"
 
 if str(FE_DIR) not in sys.path:
     sys.path.insert(0, str(FE_DIR))
@@ -990,34 +990,11 @@ def extract_opcode_methods_from_apk(apk_bytes):
         # Xóa tệp tạm ngay sau khi xử lý xong.
         shutil.rmtree(work_dir, ignore_errors=True)
 
-    # DỮ LIỆU MINH HỌA KHI PIPELINE CHƯA HOẠT ĐỘNG
-
-    sample_methods = [
-        [
-            "const/4",
-            "invoke-virtual",
-            "move-result-object",
-            "if-eqz",
-            "return-void"
-        ],
-        [
-            "new-instance",
-            "invoke-direct",
-            "const-string",
-            "invoke-virtual",
-            "move-result",
-            "return"
-        ],
-        [
-            "sget-object",
-            "invoke-virtual",
-            "check-cast",
-            "invoke-interface",
-            "return-void"
-        ]
-    ]
-
-    return sample_methods, "Mô phỏng - chưa trích xuất được Opcode thật"
+    raise UserFacingError(
+        "Không trích xuất được Opcode từ APK bằng Androguard. "
+        "Ứng dụng không tự thay bằng dữ liệu minh họa để tránh đưa ra kết quả sai. "
+        "Hãy kiểm tra APK, phiên bản androguard và log máy chủ."
+    )
 
 
 # =========================================================
@@ -1025,185 +1002,122 @@ def extract_opcode_methods_from_apk(apk_bytes):
 # =========================================================
 
 def predict_ml_baseline(methods):
+    """Dự đoán ML khi đủ cả vectorizer, selector và classifier đã huấn luyện."""
 
-    vec_path = (
-        FE_DIR / "data" / "output" / "ml"
-        / "tfidf_vectorizer.pkl"
-    )
+    vec_path = FE_DIR / "data" / "output" / "ml" / "tfidf_vectorizer.pkl"
+    sel_path = FE_DIR / "data" / "output" / "ml" / "selected_features.pkl"
+    model_path = ML_DIR / "results" / "baseline_opcode_model.joblib"
 
-    sel_path = (
-        FE_DIR / "data" / "output" / "ml"
-        / "selected_features.pkl"
-    )
-
-    model_path = (
-        ML_DIR / "data" / "output" / "baseline"
-        / "baseline_opcode_model.joblib"
-    )
-
-    if (
-        vec_path.exists()
-        and sel_path.exists()
-        and model_path.exists()
-    ):
-
-        from src.ngram_extractor import encode_apk_methods
-
-        with open(vec_path, "rb") as f:
-            vectorizer = pickle.load(f)
-
-        with open(sel_path, "rb") as f:
-            selected = pickle.load(f)
-
-        clf = joblib.load(model_path)
-
-        doc = encode_apk_methods(methods)
-
-        X_new = selected["selector"].transform(
-            vectorizer.transform([doc])
+    missing = [path.name for path in (vec_path, sel_path, model_path) if not path.is_file()]
+    if missing:
+        raise UserFacingError(
+            "ML Baseline chưa thể dự đoán vì thiếu thành phần: "
+            + ", ".join(missing)
+            + ". ZIP hiện có classifier nhưng thiếu vectorizer/selector đã fit. "
+            "Không dùng xác suất mô phỏng thay cho kết quả thật."
         )
 
-        pred = int(clf.predict(X_new)[0])
+    from src.ngram_extractor import encode_apk_methods
 
-        if hasattr(clf, "predict_proba"):
+    with open(vec_path, "rb") as f:
+        vectorizer = pickle.load(f)
+    with open(sel_path, "rb") as f:
+        selected = pickle.load(f)
+    clf = joblib.load(model_path)
 
-            prob = float(
-                clf.predict_proba(X_new)[0][1]
-            )
+    doc = encode_apk_methods(methods)
+    X_new = selected["selector"].transform(vectorizer.transform([doc]))
+    if X_new.shape[1] != getattr(clf, "n_features_in_", X_new.shape[1]):
+        raise UserFacingError("Số đặc trưng sau tiền xử lý không khớp với mô hình ML.")
 
-        elif hasattr(clf, "decision_function"):
+    pred = int(clf.predict(X_new)[0])
+    if hasattr(clf, "predict_proba"):
+        prob = float(clf.predict_proba(X_new)[0][1])
+    elif hasattr(clf, "decision_function"):
+        score = float(clf.decision_function(X_new)[0])
+        prob = float(1.0 / (1.0 + np.exp(-score)))
+    else:
+        prob = float(pred)
 
-            score = float(
-                clf.decision_function(X_new)[0]
-            )
-
-            prob = float(
-                1.0 / (1.0 + np.exp(-score))
-            )
-
-        else:
-
-            prob = float(pred)
-
-        return (
-            pred,
-            prob,
-            "Mô hình thật (baseline_opcode_model.joblib)"
-        )
-
-    # MÔ PHỎNG - KHÔNG PHẢI DỰ ĐOÁN THỰC TẾ
-
-    total_ops = sum(len(method) for method in methods)
-
-    prob = min(
-        0.95,
-        max(0.08, (total_ops % 100) / 100.0)
-    )
-
-    return (
-        1 if prob >= 0.5 else 0,
-        prob,
-        "Mô phỏng - chưa có model ML thật"
-    )
+    return pred, prob, "Logistic Regression (classifier + TF-IDF + Chi-square)"
 
 
-# =========================================================
-# 7. DỰ ĐOÁN DEEP LEARNING
-# =========================================================
+def _load_model_module(module_name, file_path):
+    """Nạp module kiến trúc DL theo đường dẫn tuyệt đối, tránh xung đột package src."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(module_name, file_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Không nạp được module kiến trúc: {file_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 def predict_dl_model(methods, arch):
+    """Khởi tạo đúng kiến trúc đã huấn luyện và nạp state_dict từ checkpoint."""
+    vocab_path = FE_DIR / "data" / "output" / "dl" / "vocabulary.json"
+    cfg_path = FE_DIR / "data" / "output" / "dl" / "sequence_config.json"
+    models_dir = DL_DIR / "results" / "models"
+    ckpt_path = models_dir / f"{arch.lower()}_best.pt"
 
-    vocab_path = (
-        FE_DIR / "data" / "output" / "dl"
-        / "vocabulary.json"
+    for required in (vocab_path, cfg_path, ckpt_path):
+        if not required.is_file():
+            raise UserFacingError(f"Thiếu tệp cần thiết cho {arch}: {required}")
+
+    import torch
+    from src.sequence_encoder import encode_methods
+
+    with open(vocab_path, encoding="utf-8") as f:
+        vocab = json.load(f)
+    with open(cfg_path, encoding="utf-8") as f:
+        seq_cfg = json.load(f)
+
+    token_to_id = vocab.get("token_to_id", {})
+    if not token_to_id:
+        raise UserFacingError("Vocabulary không có token_to_id hợp lệ.")
+
+    X_new, _, unknown_count, was_truncated = encode_methods(
+        methods,
+        vocab,
+        max_length=int(seq_cfg["max_length"]),
+        windowing=bool(seq_cfg.get("windowing", False)),
+        truncation=seq_cfg.get("truncation", "head"),
     )
+    if X_new.size == 0:
+        raise UserFacingError("Không tạo được chuỗi Opcode đầu vào cho mô hình DL.")
 
-    cfg_path = (
-        FE_DIR / "data" / "output" / "dl"
-        / "sequence_config.json"
-    )
+    if arch == "BiLSTM":
+        module = _load_model_module("app_bilstm_arch", DL_DIR / "src" / "lstm_model.py")
+        model = module.BiLSTMClassifier(vocab_size=len(token_to_id))
+    elif arch == "Transformer":
+        module = _load_model_module("app_transformer_arch", DL_DIR / "src" / "transformer_model.py")
+        model = module.TransformerClassifier(vocab_size=len(token_to_id))
+    else:
+        raise UserFacingError(f"Kiến trúc DL không được hỗ trợ: {arch}")
 
-    models_dir = DL_DIR / "models"
+    checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    state_dict = checkpoint.get("model_state_dict") if isinstance(checkpoint, dict) else None
+    if state_dict is None:
+        raise UserFacingError("Checkpoint không chứa model_state_dict đúng định dạng.")
+    model.load_state_dict(state_dict, strict=True)
+    model.eval()
 
-    ckpt_candidates = (
-        list(models_dir.glob(f"*{arch.lower()}*.pt"))
-        if models_dir.exists()
-        else []
-    )
+    with torch.no_grad():
+        logits = model(torch.tensor(X_new, dtype=torch.long))
+        probs = torch.sigmoid(logits).cpu().numpy().reshape(-1)
 
-    if (
-        vocab_path.exists()
-        and cfg_path.exists()
-        and ckpt_candidates
-    ):
+    apk_prob = float(np.mean(probs))
+    data_status = str(vocab.get("data_status", "UNKNOWN"))
+    status = f"Checkpoint {arch} đã nạp đúng state_dict"
+    if data_status == "SYNTHETIC_DEMO_ONLY":
+        status += " | DỮ LIỆU HUẤN LUYỆN GIẢ LẬP - CHỈ DÙNG THỬ NGHIỆM"
+    if unknown_count:
+        status += f" | {unknown_count} opcode ngoài vocabulary"
+    if was_truncated:
+        status += " | đầu vào đã cắt theo max_length"
 
-        import torch
-
-        from src.sequence_encoder import encode_methods
-
-        with open(vocab_path, encoding="utf-8") as f:
-            vocab = json.load(f)
-
-        with open(cfg_path, encoding="utf-8") as f:
-            seq_cfg = json.load(f)
-
-        X_new, _, _, _ = encode_methods(
-            methods,
-            vocab,
-            max_length=seq_cfg["max_length"],
-            windowing=seq_cfg.get("windowing", False),
-            truncation=seq_cfg.get("truncation", "head")
-        )
-
-        device = torch.device("cpu")
-
-        # Lưu ý: checkpoint cần tương thích với kiến trúc model.
-        model = torch.load(
-            ckpt_candidates[0],
-            map_location=device,
-            weights_only=False
-        )
-
-        model.eval()
-
-        with torch.no_grad():
-
-            logits = model(
-                torch.tensor(
-                    X_new,
-                    dtype=torch.long
-                )
-            )
-
-            probs = (
-                torch.sigmoid(logits)
-                .cpu()
-                .numpy()
-                .reshape(-1)
-            )
-
-        apk_prob = float(np.mean(probs))
-
-        return (
-            1 if apk_prob >= 0.5 else 0,
-            apk_prob,
-            f"Checkpoint thật ({ckpt_candidates[0].name})"
-        )
-
-    # MÔ PHỎNG - KHÔNG PHẢI DỰ ĐOÁN THỰC TẾ
-
-    total_ops = sum(len(method) for method in methods)
-
-    prob = min(
-        0.97,
-        max(0.06, ((total_ops * 7) % 100) / 100.0)
-    )
-
-    return (
-        1 if prob >= 0.5 else 0,
-        prob,
-        f"Mô phỏng ({arch} - chưa có checkpoint thật)"
-    )
+    return 1 if apk_prob >= 0.5 else 0, apk_prob, status
 
 
 # =========================================================
@@ -1302,6 +1216,7 @@ def run_analysis(load_fn, model_label):
                 "simulated": (
                     "Mô phỏng" in status
                     or "Mô phỏng" in source
+                    or "DỮ LIỆU HUẤN LUYỆN GIẢ LẬP" in status
                 ),
                 "n_methods": len(methods),
                 "n_ops": sum(len(method) for method in methods),
@@ -1543,8 +1458,8 @@ def render_result_panel(result):
         sub = "Phát hiện dấu hiệu mã độc"
     else:
         guess = "nghi là mã độc" if result["label"] == 1 else "có vẻ an toàn"
-        title = "Mô phỏng"
-        sub = f"Kết quả minh họa ({guess}), chưa có mô hình thật"
+        title = "Kết quả thử nghiệm"
+        sub = f"Kết quả từ mô hình thử nghiệm ({guess}); chưa xác nhận trên APK thực tế"
 
     color = VERDICT_COLORS[kind]
 
@@ -1617,10 +1532,10 @@ def render_stats_page():
 
     page_header(
         "Thống kê và so sánh mô hình",
-        "Bảng và biểu đồ được đọc từ thư mục comparison/output."
+        "Bảng và biểu đồ được đọc từ kết quả so sánh thực tế đã lưu trong dự án."
     )
 
-    csv_file = COMP_OUT / "comparison_results.csv"
+    csv_file = COMP_OUT / "unified_model_comparison.csv"
 
     if not csv_file.exists():
 
@@ -1629,7 +1544,7 @@ def render_stats_page():
             panel_title("Chưa có kết quả so sánh")
 
             st.write(
-                "Chưa tìm thấy file `comparison_results.csv`. "
+                "Chưa tìm thấy file `unified_model_comparison.csv`. "
                 "Sau khi huấn luyện và đánh giá xong các mô hình, "
                 "bảng số liệu và biểu đồ sẽ hiển thị tại đây."
             )
@@ -1656,12 +1571,8 @@ def render_stats_page():
 
     charts = [
         (
-            COMP_OUT / "metrics_comparison.png",
-            "So sánh Accuracy, Precision, Recall và F1-score"
-        ),
-        (
-            COMP_OUT / "inference_time_comparison.png",
-            "So sánh thời gian suy luận trung bình"
+            COMP_OUT / "comparison_metrics.png",
+            "So sánh các chỉ số đánh giá mô hình"
         ),
     ]
 
@@ -1702,8 +1613,9 @@ def render_about_page():
 **Các mô hình:** ML Baseline (TF-IDF + Chi²), BiLSTM và Transformer.
 
 **Lưu ý:** hệ thống chỉ phân tích tĩnh, không cài đặt hay thực thi APK.
-Kết quả gắn nhãn *Mô phỏng* chỉ để minh họa giao diện, không phải dự đoán
-từ mô hình đã huấn luyện.
+Các checkpoint Deep Learning hiện có được huấn luyện trên dữ liệu giả lập.
+Kết quả chỉ phục vụ kiểm thử kỹ thuật, chưa chứng minh khả năng phát hiện mã độc
+trên APK thực tế. ML Baseline cần đủ vectorizer và selector đã fit.
             """
         )
 
