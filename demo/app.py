@@ -596,7 +596,7 @@ def predict_dl_model(methods, arch):
         )
 
         device = torch.device("cpu")
-        ckpt_path = ckpt_candidates[0]
+        ckpt_path = ckpt_path
         raw_ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
 
         if isinstance(raw_ckpt, dict) and ("model_state_dict" in raw_ckpt or "state_dict" in raw_ckpt):
@@ -606,7 +606,7 @@ def predict_dl_model(methods, arch):
         elif hasattr(raw_ckpt, "eval"):
             model = raw_ckpt
         else:
-            raise RuntimeError(f"??nh d?ng checkpoint kh?ng h? tr?: {type(raw_ckpt)}")
+            raise RuntimeError(f"\u0110\u1ecbnh d\u1ea1ng checkpoint kh\u00f4ng h\u1ed7 tr\u1ee3: {type(raw_ckpt)}")
 
         model.to(device)
         model.eval()
@@ -620,7 +620,7 @@ def predict_dl_model(methods, arch):
             probs = torch.sigmoid(logits).cpu().numpy().reshape(-1)
 
         apk_prob = float(np.mean(probs))
-        return 1 if apk_prob >= 0.5 else 0, apk_prob, f"Checkpoint thật ({ckpt_candidates[0].name})"
+        return 1 if apk_prob >= 0.5 else 0, apk_prob, f"Checkpoint thật ({ckpt_path.name})"
 
     total_ops = sum(len(method) for method in methods)
     prob = min(0.97, max(0.06, ((total_ops * 7) % 100) / 100.0))
@@ -865,6 +865,14 @@ def render_result_panel(result):
             """),
             unsafe_allow_html=True,
         )
+
+
+def _render_dl_load_report():
+    report = st.session_state.get("dl_load_report")
+    if not report:
+        return
+    with st.expander("Log n\u1ea1p state_dict (DL)", expanded=False):
+        st.json(report)
 
 
 def render_analysis_page(model_label):
