@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import pickle
 import sys
 import tempfile
@@ -15,6 +16,9 @@ import streamlit as st
 # =========================================================
 # 1. CẤU HÌNH ĐƯỜNG DẪN
 # =========================================================
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger("malware_demo")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
@@ -873,6 +877,7 @@ def render_analysis_page(model_label):
         render_input_panel(model_label)
     with col_result:
         render_result_panel(st.session_state.result)
+        _render_dl_load_report()
 
 # =========================================================
 # 11. TRANG THỐNG KÊ
