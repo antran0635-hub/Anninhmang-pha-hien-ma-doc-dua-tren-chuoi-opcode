@@ -9,3 +9,5 @@ __pycache__/
 secrets.toml
 # Generated experimental data
 anninhmang/data/output/
+Android-Malware-DL-Baseline/data/demo/
+Android-Malware-DL-Baseline/outputs/
