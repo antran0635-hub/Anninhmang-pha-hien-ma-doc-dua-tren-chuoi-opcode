@@ -7,3 +7,5 @@ __pycache__/
 *.apk
 .streamlit/secrets.toml
 secrets.toml
+# Generated experimental data
+anninhmang/data/output/

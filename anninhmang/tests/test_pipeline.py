@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import csv
 import json
@@ -133,6 +133,59 @@ class OpcodePipelineTests(unittest.TestCase):
         result = extract_apk(_record(Path("bad.apk")), parser=lambda _: (_ for _ in ()).throw(ValueError("bad APK")))
         self.assertEqual(result.status, "parse_error")
         self.assertIn("bad APK", result.error)
+
+
+    def test_extract_stops_at_max_methods(self) -> None:
+        dex = _Dex(
+            [
+                _Class(
+                    "Lfixture;",
+                    [
+                        _Method("first", ["const/4", "return-void"]),
+                        _Method("second", ["invoke-virtual", "return-void"]),
+                    ],
+                )
+            ]
+        )
+
+        result = extract_apk(
+            _record(Path("sample.apk")),
+            parser=lambda _: (None, [dex], None),
+            max_methods=1,
+        )
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.method_count, 1)
+        self.assertEqual(result.opcode_count, 2)
+        self.assertEqual(len(result.sequences), 1)
+        self.assertEqual(result.sequences[0].method_name, "first")
+        self.assertTrue(result.truncated)
+
+    def test_extract_stops_before_exceeding_max_opcodes(self) -> None:
+        dex = _Dex(
+            [
+                _Class(
+                    "Lfixture;",
+                    [
+                        _Method("first", ["const/4", "return-void"]),
+                        _Method("second", ["invoke-virtual", "return-void"]),
+                    ],
+                )
+            ]
+        )
+
+        result = extract_apk(
+            _record(Path("sample.apk")),
+            parser=lambda _: (None, [dex], None),
+            max_opcodes=3,
+        )
+
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.method_count, 2)
+        self.assertEqual(result.opcode_count, 2)
+        self.assertEqual(len(result.sequences), 1)
+        self.assertEqual(result.sequences[0].method_name, "first")
+        self.assertTrue(result.truncated)
 
     def test_methods_without_bytecode_are_reported_as_empty(self) -> None:
         dex = _Dex([_Class("Lempty;", [_Method("abstractMethod", None)])])
