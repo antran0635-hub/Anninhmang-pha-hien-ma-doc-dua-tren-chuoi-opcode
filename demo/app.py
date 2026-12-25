@@ -1,10 +1,13 @@
 import hashlib
+import importlib.util
 import json
 import logging
 import pickle
+import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from html import escape
 from pathlib import Path
 
@@ -111,10 +114,19 @@ footer, #MainMenu {
 [data-testid="stSidebar"] [data-baseweb="select"] > div *,
 [data-testid="stSidebar"] [data-baseweb="select"] input,
 [data-testid="stSidebar"] [data-baseweb="select"] span,
-[data-testid="stSidebar"] [data-testid="stSelectbox"] div[data-testid="stMarkdownContainer"] p {
+[data-testid="stSidebar"] [data-baseweb="stSelectbox"] div[data-testid="stMarkdownContainer"] p {
     color: #0f172a !important;
     -webkit-text-fill-color: #0f172a !important;
     opacity: 1 !important;
+}
+
+[data-testid="stSidebar"] [data-baseweb="select"] svg {
+    fill: #0f172a !important;
+}
+
+[data-testid="stSidebar"] [data-baseweb="select"] > div:focus-within {
+    border-color: #2563eb !important;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25) !important;
 }
 
 [data-baseweb="popover"],
@@ -365,7 +377,7 @@ def compact(markup):
 def page_header(title, subtitle):
     st.markdown(
         compact(f"""
-        <div class="hero">
+        <div class="hero" translate="no">
             <div class="hero-title">{escape(title)}</div>
             <div class="hero-sub">{escape(subtitle)}</div>
         </div>
@@ -377,7 +389,7 @@ def page_header(title, subtitle):
 def panel_title(text, icon=""):
     prefix = f"{icon} " if icon else ""
     st.markdown(
-        f'<div class="panel-title">{prefix}{escape(text)}</div>',
+        f'<div class="panel-title" translate="no">{prefix}{escape(text)}</div>',
         unsafe_allow_html=True,
     )
 
@@ -386,32 +398,108 @@ def panel_title(text, icon=""):
 # =========================================================
 
 def extract_opcode_methods_from_apk(apk_bytes):
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".apk") as tmp:
-        tmp.write(apk_bytes)
-        tmp_path = Path(tmp.name)
+    """Trích xuất Opcode từ APK bằng worker chạy trong tiến trình riêng."""
+
+    worker_path = ROOT_DIR / "demo" / "extract_worker.py"
+
+    if not worker_path.is_file():
+        raise RuntimeError(f"Không tìm thấy worker: {worker_path}")
+
+    if not apk_bytes:
+        raise ValueError("File APK rỗng.")
 
     try:
-        from src.opcode_extractor import extract_apk_opcodes
+        with tempfile.TemporaryDirectory(prefix="apk_extract_") as tmp_dir_str:
+            tmp_dir = Path(tmp_dir_str)
+            apk_path = tmp_dir / "input.apk"
+            result_path = tmp_dir / "result.json"
+            apk_path.write_bytes(apk_bytes)
 
-        records = extract_apk_opcodes(str(tmp_path))
-        methods = [record["opcodes"] for record in records if record.get("opcodes")]
-        if methods:
-            return methods, "Pipeline thật (Androguard)"
-    except Exception:
-        pass
-    finally:
-        tmp_path.unlink(missing_ok=True)
+            command = [
+                sys.executable,
+                str(worker_path),
+                str(FE_DIR),
+                str(apk_path),
+                str(result_path),
+            ]
 
-    sample_methods = [
-        ["const/4", "invoke-virtual", "move-result-object", "if-eqz", "return-void"],
-        ["new-instance", "invoke-direct", "const-string", "invoke-virtual", "move-result", "return"],
-        ["sget-object", "invoke-virtual", "check-cast", "invoke-interface", "return-void"],
-    ]
-    return sample_methods, "Mô phỏng - chưa trích xuất được Opcode thật"
+            completed = subprocess.run(
+                command,
+                cwd=str(ROOT_DIR),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+                check=False,
+            )
+
+            if not result_path.exists() or result_path.stat().st_size == 0:
+                detail = (completed.stderr or completed.stdout or "").strip()
+                raise RuntimeError(
+                    "Worker không tạo được kết quả JSON. "
+                    f"Exit code: {completed.returncode}. {detail[-1500:]}"
+                )
+
+            with result_path.open("r", encoding="utf-8") as file:
+                payload = json.load(file)
+
+            if completed.returncode != 0 or not payload.get("ok"):
+                detail = payload.get("error", "Không rõ nguyên nhân")
+                stderr = (completed.stderr or "").strip()
+                raise RuntimeError(
+                    f"Không thể trích xuất Opcode: {detail}. "
+                    f"{stderr[-1000:]}"
+                )
+
+            methods = payload.get("methods")
+            if not isinstance(methods, list) or not methods:
+                raise RuntimeError("Worker không trả về danh sách Opcode hợp lệ.")
+
+            if any(
+                not isinstance(method, list)
+                or not method
+                or any(not isinstance(op, str) for op in method)
+                for method in methods
+            ):
+                raise RuntimeError("Dữ liệu Opcode do worker trả về không hợp lệ.")
+
+            total_opcodes = sum(len(method) for method in methods)
+            truncated = bool(payload.get("truncated", False))
+
+            status = "Pipeline thật (Androguard - Worker)"
+            if truncated:
+                status += " | Đã giới hạn dữ liệu trích xuất (tối đa 50.000 method / 3.000.000 opcode)"
+
+            logger.info(
+                "APK extraction completed: methods=%d, opcodes=%d, truncated=%s",
+                len(methods),
+                total_opcodes,
+                truncated,
+            )
+            return methods, status
+
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            "Trích xuất APK vượt quá thời gian giới hạn 300 giây."
+        ) from error
 
 # =========================================================
 # 6. DỰ ĐOÁN ML BASELINE
 # =========================================================
+
+def _load_fe_module_isolated(rel_file: str, module_alias: str):
+    """Nạp trực tiếp module tiền xử lý từ FE_DIR, tránh xung đột tên `src`."""
+    target = FE_DIR / rel_file
+    if not target.is_file():
+        raise RuntimeError(f"Không tìm thấy module tiền xử lý: {target}")
+    spec = importlib.util.spec_from_file_location(module_alias, str(target))
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Không thể nạp spec cho module: {target}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 def predict_ml_baseline(methods):
     vec_path = FE_DIR / "data" / "output" / "ml" / "tfidf_vectorizer.pkl"
@@ -423,47 +511,93 @@ def predict_ml_baseline(methods):
     ]
     model_path = next((p for p in model_candidates if p.exists()), model_candidates[0])
 
-    if vec_path.exists() and sel_path.exists() and model_path.exists():
-        from src.ngram_extractor import encode_apk_methods
+    if not (vec_path.exists() and sel_path.exists() and model_path.exists()):
+        raise RuntimeError("Thiếu artifact mô hình ML Baseline thật (vectorizer/selector/model).")
 
-        with open(vec_path, "rb") as f:
-            vectorizer = pickle.load(f)
-        with open(sel_path, "rb") as f:
-            selected = pickle.load(f)
+    ngram_mod = _load_fe_module_isolated("src/ngram_extractor.py", "fe_isolated_ngram_extractor")
+    encode_apk_methods = getattr(ngram_mod, "encode_apk_methods", None)
+    if not callable(encode_apk_methods):
+        raise RuntimeError("Thiếu hàm encode_apk_methods trong anninhmang/src/ngram_extractor.py.")
 
-        selector = selected["selector"] if isinstance(selected, dict) and "selector" in selected else selected
-        clf = joblib.load(model_path)
+    with open(vec_path, "rb") as f:
+        vectorizer = pickle.load(f)
+    with open(sel_path, "rb") as f:
+        selected = pickle.load(f)
 
-        doc = encode_apk_methods(methods)
-        X_new = selector.transform(vectorizer.transform([doc]))
-        pred = int(clf.predict(X_new)[0])
+    selector = selected["selector"] if isinstance(selected, dict) and "selector" in selected else selected
+    clf = joblib.load(model_path)
 
-        if hasattr(clf, "predict_proba"):
-            classes = list(getattr(clf, "classes_", []))
-            idx = classes.index(1) if 1 in classes else 1
-            prob = float(clf.predict_proba(X_new)[0][idx])
-        elif hasattr(clf, "decision_function"):
-            score = float(clf.decision_function(X_new)[0])
-            prob = float(1.0 / (1.0 + np.exp(-score)))
-        else:
-            prob = float(pred)
+    doc = encode_apk_methods(methods)
+    X_new = selector.transform(vectorizer.transform([doc]))
+    pred = int(clf.predict(X_new)[0])
 
-        return pred, prob, f"Mô hình thật ({model_path.name})"
+    calibrated = False
+    if hasattr(clf, "predict_proba"):
+        classes = list(getattr(clf, "classes_", []))
+        idx = classes.index(1) if 1 in classes else 1
+        prob = float(clf.predict_proba(X_new)[0][idx])
+        calibrated = True
+        prob_note = "xác suất predict_proba (chưa hiệu chuẩn độc lập)"
+    elif hasattr(clf, "decision_function"):
+        score = float(clf.decision_function(X_new)[0])
+        prob = float(1.0 / (1.0 + np.exp(-score)))
+        prob_note = "điểm thô qua sigmoid (KHÔNG phải xác suất hiệu chuẩn)"
+    else:
+        prob = float(pred)
+        prob_note = "nhãn rời rạc"
 
-    total_ops = sum(len(method) for method in methods)
-    prob = min(0.95, max(0.08, (total_ops % 100) / 100.0))
-    return 1 if prob >= 0.5 else 0, prob, "Mô phỏng - chưa có model ML thật"
+    data_status = "UNVERIFIED_TRAINING_DATA"
+    status = f"Mô hình ML ({model_path.name}) | {prob_note} | nguồn dữ liệu: {data_status}"
+    st.session_state["model_provenance"] = {
+        "model": model_path.name,
+        "calibrated": calibrated,
+        "probability_note": prob_note,
+        "verified_real_apk_training": False,
+        "data_status": data_status,
+    }
+    return pred, prob, status
 
 # =========================================================
 # 7. DỰ ĐOÁN DEEP LEARNING
 # =========================================================
 
+EXPECTED_DL_SPECS = {
+    "bilstm": {
+        "num_layers": 2,
+        "hidden_dim": 128,
+        "bidirectional": True,
+        "dropout": 0.3,
+        "max_length": 128,
+        "vocab_size_expected": 33,
+    },
+    "transformer": {
+        "num_layers": 2,
+        "nhead": 4,
+        "dim_feedforward": 256,
+        "dropout": 0.1,
+        "positional_encoding": "sin/cos",
+        "max_length": 128,
+        "vocab_size_expected": 33,
+    },
+}
+
+
+def _load_dl_module_isolated(dl_root: Path, rel_file: str, module_alias: str):
+    """Nạp trực tiếp file .py từ Android-Malware-DL-Baseline, tránh xung đột package `src`."""
+    target = dl_root / rel_file
+    if not target.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(module_alias, str(target))
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 def _build_dl_model_from_checkpoint(ckpt, vocab, arch, state_dict=None):
-    import importlib
-    import sys
-    import torch.nn as nn
-
+    arch_l = arch.lower()
+    spec = EXPECTED_DL_SPECS.get(arch_l, {})
     cfg = ckpt.get("config") if isinstance(ckpt, dict) else {}
     cfg = cfg if isinstance(cfg, dict) else {}
 
@@ -471,160 +605,323 @@ def _build_dl_model_from_checkpoint(ckpt, vocab, arch, state_dict=None):
     ckpt_vocab_size = int(emb_weight.shape[0]) if emb_weight is not None and emb_weight.ndim == 2 else None
     ckpt_embed_dim = int(emb_weight.shape[1]) if emb_weight is not None and emb_weight.ndim == 2 else None
 
+    vocab_mapping = (
+        vocab.get("token_to_id", {})
+        if isinstance(vocab, dict)
+        else {}
+    )
+
+    vocab_size_from_file = (
+        len(vocab_mapping)
+        if isinstance(vocab_mapping, dict)
+        else 0
+    )
+
     vocab_size = int(
         cfg.get("vocab_size")
         or ckpt_vocab_size
-        or (len(vocab) if isinstance(vocab, dict) else 0)
-        or 1000
+        or vocab_size_from_file
+        or 0
     )
+
+    if vocab_size_from_file and vocab_size != vocab_size_from_file:
+        raise RuntimeError(
+            f"Lệch vocabulary: checkpoint/model={vocab_size}, "
+            f"vocabulary.json={vocab_size_from_file}."
+        )
+
+    if vocab_size <= 0:
+        raise RuntimeError("Không xác định được vocab_size hợp lệ cho mô hình DL.")
+
     embed_dim = int(
         cfg.get("embed_dim")
         or cfg.get("embedding_dim")
         or ckpt_embed_dim
         or 128
     )
-    hidden_dim = int(cfg.get("hidden_dim") or cfg.get("d_model") or 128)
-    num_layers = int(cfg.get("num_layers") or 2)
-    dropout = float(cfg.get("dropout") or 0.3)
+    hidden_dim = int(cfg.get("hidden_dim") or cfg.get("d_model") or spec.get("hidden_dim", 128))
+    num_layers = int(cfg.get("num_layers") or spec.get("num_layers", 2))
+    dropout = float(cfg.get("dropout") or spec.get("dropout", 0.3))
+
     num_classes = int(cfg.get("num_classes") or 1)
+    if isinstance(state_dict, dict):
+        for head_key in ("fc.weight", "classifier.weight", "out_proj.weight", "head.weight"):
+            if head_key in state_dict and state_dict[head_key].ndim == 2:
+                num_classes = int(state_dict[head_key].shape[0])
+                break
 
-    dl_root = str(DL_DIR)
-    if dl_root not in sys.path:
-        sys.path.insert(0, dl_root)
+    module_candidates = (
+        [("src/lstm_model.py", "dl_isolated_lstm"), ("src/models.py", "dl_isolated_models")]
+        if arch_l == "bilstm"
+        else [("src/transformer_model.py", "dl_isolated_transformer"), ("src/models.py", "dl_isolated_models")]
+    )
+    cls_names = (
+        ["BiLSTMClassifier", "BiLSTMModel", "BiLSTM", "OpcodeBiLSTM"]
+        if arch_l == "bilstm"
+        else ["TransformerClassifier", "TransformerModel", "Transformer", "OpcodeTransformer"]
+    )
 
-    for mod_name in ("src.lstm_model", "src.transformer_model", "models", "src.models"):
-        try:
-            mod = importlib.import_module(mod_name)
-        except Exception:
+    for rel_file, alias in module_candidates:
+        mod = _load_dl_module_isolated(DL_DIR, rel_file, alias)
+        if mod is None:
             continue
-        cls_names = (
-            ["BiLSTMClassifier", "BiLSTMModel", "BiLSTM", "OpcodeBiLSTM"]
-            if arch.lower() == "bilstm"
-            else ["TransformerClassifier", "TransformerModel", "Transformer", "OpcodeTransformer"]
-        )
         for cls_name in cls_names:
             cls = getattr(mod, cls_name, None)
             if cls is None:
                 continue
             for kwargs in (
-                {"vocab_size": vocab_size, "embed_dim": embed_dim, "hidden_dim": hidden_dim, "num_layers": num_layers, "dropout": dropout, "num_classes": num_classes},
-                {"vocab_size": vocab_size, "embedding_dim": embed_dim, "hidden_dim": hidden_dim, "num_layers": num_layers, "dropout": dropout},
-                {"vocab_size": vocab_size, "d_model": embed_dim, "num_layers": num_layers, "dropout": dropout},
+                {
+                    "vocab_size": vocab_size,
+                    "embed_dim": embed_dim,
+                    "hidden_dim": hidden_dim,
+                    "num_layers": num_layers,
+                    "dropout": dropout,
+                    "num_classes": num_classes,
+                },
+                {
+                    "vocab_size": vocab_size,
+                    "embedding_dim": embed_dim,
+                    "hidden_dim": hidden_dim,
+                    "num_layers": num_layers,
+                    "dropout": dropout,
+                },
+                {
+                    "vocab_size": vocab_size,
+                    "d_model": embed_dim,
+                    "num_layers": num_layers,
+                    "dropout": dropout,
+                },
                 {"vocab_size": vocab_size},
-                {},
             ):
                 try:
-                    return cls(**kwargs)
+                    model = cls(**kwargs)
+                    logger.info("Loaded DL class %s from %s", cls_name, rel_file)
+                    return model
                 except TypeError:
                     continue
 
-    class FallbackBiLSTM(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.embedding = nn.Embedding(vocab_size, embed_dim, padding_idx=0)
-            self.lstm = nn.LSTM(
-                embed_dim, hidden_dim, num_layers=num_layers,
-                batch_first=True, bidirectional=True,
-                dropout=dropout if num_layers > 1 else 0.0,
-            )
-            self.fc = nn.Linear(hidden_dim * 2, num_classes)
-
-        def forward(self, x):
-            emb = self.embedding(x)
-            out, _ = self.lstm(emb)
-            return self.fc(out.mean(dim=1)).squeeze(-1)
-
-    class FallbackTransformer(nn.Module):
-        def __init__(self):
-            super().__init__()
-            d_model = int(cfg.get("d_model") or embed_dim)
-            nhead = int(cfg.get("nhead") or cfg.get("num_heads") or 4)
-            self.embedding = nn.Embedding(vocab_size, d_model, padding_idx=0)
-            layer = nn.TransformerEncoderLayer(
-                d_model=d_model, nhead=nhead,
-                dim_feedforward=int(cfg.get("dim_feedforward") or d_model * 4),
-                dropout=dropout, batch_first=True,
-            )
-            self.encoder = nn.TransformerEncoder(layer, num_layers=num_layers)
-            self.fc = nn.Linear(d_model, num_classes)
-
-        def forward(self, x):
-            h = self.embedding(x)
-            return self.fc(self.encoder(h).mean(dim=1)).squeeze(-1)
-
-    return FallbackBiLSTM() if arch.lower() == "bilstm" else FallbackTransformer()
+    raise RuntimeError(
+        f"Không thể nạp kiến trúc {arch} từ {DL_DIR / 'src'} (từ chối fallback sai kiến trúc)."
+    )
 
 
-def _load_compatible_state_dict(model, state_dict):
-    model_sd = model.state_dict()
-    filtered = {
-        k: v for k, v in state_dict.items()
-        if k in model_sd and model_sd[k].shape == v.shape
-    }
-    missing, unexpected = model.load_state_dict(filtered, strict=False)
-    return filtered, missing, unexpected
+def _resolve_dl_checkpoint(arch):
+    arch_l = arch.lower()
+    locked_candidates = [
+        DL_DIR / "results" / "models" / f"{arch_l}_best.pt",
+        DL_DIR / "models" / f"{arch_l}_best.pt",
+    ]
+    for path in locked_candidates:
+        if path.exists():
+            return path, "locked_results"
 
-
-def predict_dl_model(methods, arch):
-    vocab_path = FE_DIR / "data" / "output" / "dl" / "vocabulary.json"
-    cfg_path = FE_DIR / "data" / "output" / "dl" / "sequence_config.json"
-
-    ckpt_candidates = []
+    fallback_candidates = [
+        DL_DIR / "outputs" / "synthetic_demo" / "models" / f"{arch_l}_best.pt",
+    ]
     for base in (
         DL_DIR / "results" / "models",
         DL_DIR / "outputs" / "synthetic_demo" / "models",
         DL_DIR / "models",
     ):
         if base.exists():
-            ckpt_candidates.extend(sorted(base.glob(f"*{arch.lower()}*.pt")))
+            fallback_candidates.extend(sorted(base.glob(f"*{arch_l}*.pt")))
 
-    if vocab_path.exists() and cfg_path.exists() and ckpt_candidates:
-        import torch
-        from src.sequence_encoder import encode_methods
+    for path in fallback_candidates:
+        if path.exists():
+            return path, "fallback_demo"
+    return None, "missing"
 
-        with open(vocab_path, encoding="utf-8") as f:
-            vocab = json.load(f)
-        with open(cfg_path, encoding="utf-8") as f:
-            seq_cfg = json.load(f)
 
-        X_new, _, _, _ = encode_methods(
-            methods,
-            vocab,
-            max_length=seq_cfg["max_length"],
-            windowing=seq_cfg.get("windowing", False),
-            truncation=seq_cfg.get("truncation", "head"),
+def _load_strict_compatible_state_dict(model, state_dict, ckpt_name="", arch=""):
+    """Chỉ chấp nhận checkpoint khớp đủ khóa và đúng shape; thiếu hoặc lệch kích thước sẽ báo lỗi."""
+    if not isinstance(state_dict, dict) or not state_dict:
+        raise RuntimeError(f"Checkpoint {ckpt_name} không chứa state_dict hợp lệ.")
+
+    model_sd = model.state_dict()
+    model_keys = set(model_sd.keys())
+    ckpt_keys = set(state_dict.keys())
+
+    missing_keys = sorted(model_keys - ckpt_keys)
+    unexpected_keys = sorted(ckpt_keys - model_keys)
+    shape_mismatches = []
+
+    for k in sorted(model_keys & ckpt_keys):
+        ckpt_shape = list(state_dict[k].shape)
+        model_shape = list(model_sd[k].shape)
+        if ckpt_shape != model_shape:
+            shape_mismatches.append({"key": k, "ckpt": ckpt_shape, "model": model_shape})
+
+    report = {
+        "ckpt": ckpt_name,
+        "arch": arch,
+        "loaded_count": len(model_keys & ckpt_keys) - len(shape_mismatches),
+        "expected_model_keys": len(model_keys),
+        "total_ckpt_keys": len(ckpt_keys),
+        "missing_count": len(missing_keys),
+        "unexpected_count": len(unexpected_keys),
+        "shape_mismatch_count": len(shape_mismatches),
+        "missing_sample": missing_keys[:8],
+        "unexpected_sample": unexpected_keys[:8],
+        "shape_mismatch_sample": shape_mismatches[:8],
+    }
+
+    if missing_keys or shape_mismatches:
+        raise RuntimeError(
+            f"Checkpoint {ckpt_name} ({arch}) không tương thích hoàn toàn: "
+            f"missing={len(missing_keys)} ({missing_keys[:5]}), "
+            f"shape_mismatch={len(shape_mismatches)} ({shape_mismatches[:3]})."
         )
 
-        device = torch.device("cpu")
-        ckpt_path = ckpt_path
-        raw_ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+    incompatible = model.load_state_dict(state_dict, strict=True)
+    if incompatible.missing_keys or incompatible.unexpected_keys:
+        raise RuntimeError(
+            f"strict=True phát hiện lệch khóa ở {ckpt_name}: "
+            f"missing={incompatible.missing_keys}, unexpected={incompatible.unexpected_keys}"
+        )
 
-        if isinstance(raw_ckpt, dict) and ("model_state_dict" in raw_ckpt or "state_dict" in raw_ckpt):
-            state_dict = raw_ckpt.get("model_state_dict") or raw_ckpt.get("state_dict")
-            model = _build_dl_model_from_checkpoint(raw_ckpt, vocab, arch, state_dict=state_dict)
-            _load_compatible_state_dict(model, state_dict)
-        elif hasattr(raw_ckpt, "eval"):
-            model = raw_ckpt
-        else:
-            raise RuntimeError(f"\u0110\u1ecbnh d\u1ea1ng checkpoint kh\u00f4ng h\u1ed7 tr\u1ee3: {type(raw_ckpt)}")
+    if unexpected_keys:
+        logger.warning("Unexpected keys in checkpoint %s: %s", ckpt_name, unexpected_keys[:8])
 
-        model.to(device)
-        model.eval()
+    return report
 
-        emb_layer = getattr(model, "embedding", None)
-        max_token_id = (emb_layer.num_embeddings - 1) if emb_layer is not None else max(len(vocab) - 1, 0)
-        x_tensor = torch.tensor(X_new, dtype=torch.long).clamp(0, max(max_token_id, 0))
 
-        with torch.no_grad():
-            logits = model(x_tensor)
-            probs = torch.sigmoid(logits).cpu().numpy().reshape(-1)
+def _logits_to_malware_prob(logits_np: np.ndarray) -> np.ndarray:
+    """Chuyển logits sang xác suất lớp mã độc (1) theo số chiều đầu ra."""
+    if logits_np.ndim == 0:
+        logits_2d = logits_np.reshape(1, 1)
+    elif logits_np.ndim == 1:
+        logits_2d = logits_np.reshape(-1, 1)
+    else:
+        logits_2d = logits_np
 
-        apk_prob = float(np.mean(probs))
-        return 1 if apk_prob >= 0.5 else 0, apk_prob, f"Checkpoint thật ({ckpt_path.name})"
+    num_outputs = logits_2d.shape[-1]
+    if num_outputs == 1:
+        clipped = np.clip(logits_2d[:, 0], -40.0, 40.0)
+        return 1.0 / (1.0 + np.exp(-clipped))
+    if num_outputs == 2:
+        shifted = logits_2d - np.max(logits_2d, axis=-1, keepdims=True)
+        exp_vals = np.exp(np.clip(shifted, -40.0, 0.0))
+        probs = exp_vals / np.sum(exp_vals, axis=-1, keepdims=True)
+        return probs[:, 1]
+    raise RuntimeError(f"Số lớp đầu ra DL không được hỗ trợ: {num_outputs}")
 
-    total_ops = sum(len(method) for method in methods)
-    prob = min(0.97, max(0.06, ((total_ops * 7) % 100) / 100.0))
-    return 1 if prob >= 0.5 else 0, prob, f"Mô phỏng ({arch} - chưa có checkpoint thật)"
+
+def predict_dl_model(methods, arch):
+    logging.info("DL ARCH SELECTED: %s", arch)
+    vocab_path = FE_DIR / "data" / "output" / "dl" / "vocabulary.json"
+    cfg_path = FE_DIR / "data" / "output" / "dl" / "sequence_config.json"
+
+    ckpt_path, ckpt_tier = _resolve_dl_checkpoint(arch)
+    logging.info(
+        "DL CHECKPOINT SELECTED: %s | tier=%s",
+        ckpt_path,
+        ckpt_tier,
+    )
+    if not (vocab_path.exists() and cfg_path.exists() and ckpt_path is not None):
+        raise RuntimeError(
+            f"Thiếu vocabulary/sequence_config hoặc checkpoint cho {arch} "
+            f"(tier={ckpt_tier}). Không dùng kết quả mô phỏng thay thế."
+        )
+
+    import torch
+
+    seq_mod = _load_fe_module_isolated("src/sequence_encoder.py", "fe_isolated_sequence_encoder")
+    encode_methods = getattr(seq_mod, "encode_methods", None)
+    if not callable(encode_methods):
+        raise RuntimeError("Thiếu hàm encode_methods trong anninhmang/src/sequence_encoder.py.")
+
+    with open(vocab_path, encoding="utf-8") as f:
+        vocab = json.load(f)
+    with open(cfg_path, encoding="utf-8") as f:
+        seq_cfg = json.load(f)
+
+    data_status = seq_cfg.get("data_status") or seq_cfg.get("status") or "SYNTHETIC_DEMO_ONLY"
+    max_length = int(seq_cfg["max_length"])
+    windowing = bool(seq_cfg.get("windowing", False))
+    truncation = seq_cfg.get("truncation", "head")
+
+    X_new, window_lengths, unknown_count, was_truncated = encode_methods(
+        methods,
+        vocab,
+        max_length=max_length,
+        windowing=windowing,
+        truncation=truncation,
+    )
+
+    device = torch.device("cpu")
+    raw_ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
+
+    ckpt_cfg = raw_ckpt.get("config") if isinstance(raw_ckpt, dict) and isinstance(raw_ckpt.get("config"), dict) else {}
+    ckpt_max_len = ckpt_cfg.get("max_length")
+    if ckpt_max_len is not None and int(ckpt_max_len) != max_length:
+        raise RuntimeError(
+            f"Lệch max_length giữa sequence_config ({max_length}) và checkpoint ({ckpt_max_len})."
+        )
+
+    load_report = {
+        "ckpt": ckpt_path.name,
+        "tier": ckpt_tier,
+        "data_status": data_status,
+        "verified_real_apk_training": False,
+        "max_length": max_length,
+        "windowing": windowing,
+        "truncation": truncation,
+        "vocab_size_cfg": len(vocab.get("token_to_id", {})) if isinstance(vocab, dict) else None,
+        "input_window_count": len(window_lengths),
+        "input_token_count": int(sum(window_lengths)),
+        "unknown_token_count": int(unknown_count),
+        "was_truncated": bool(was_truncated),
+        "best_f1": raw_ckpt.get("best_validation_f1") if isinstance(raw_ckpt, dict) else None,
+        "expected_report_spec": EXPECTED_DL_SPECS.get(arch.lower(), {}),
+    }
+
+    if isinstance(raw_ckpt, dict) and ("model_state_dict" in raw_ckpt or "state_dict" in raw_ckpt):
+        state_dict = raw_ckpt.get("model_state_dict") if "model_state_dict" in raw_ckpt else raw_ckpt.get("state_dict")
+        model = _build_dl_model_from_checkpoint(raw_ckpt, vocab, arch, state_dict=state_dict)
+        sd_report = _load_strict_compatible_state_dict(
+            model, state_dict, ckpt_name=ckpt_path.name, arch=arch
+        )
+        load_report.update(sd_report)
+    elif hasattr(raw_ckpt, "eval"):
+        model = raw_ckpt
+        load_report["strict_check"] = "serialized_module_object"
+    else:
+        raise RuntimeError(f"Định dạng checkpoint không hỗ trợ: {type(raw_ckpt)}")
+
+    model.to(device)
+    model.eval()
+
+    emb_layer = getattr(model, "embedding", None)
+    num_embeddings = (
+        int(emb_layer.num_embeddings)
+        if emb_layer is not None
+        else len(vocab.get("token_to_id", {})) if isinstance(vocab, dict) else 0
+    )
+    x_np = np.asarray(X_new, dtype=np.int64)
+    if x_np.size > 0 and (int(x_np.min()) < 0 or int(x_np.max()) >= num_embeddings):
+        raise RuntimeError(
+            f"Token ID ngoài phạm vi embedding [0, {num_embeddings - 1}] "
+            f"(min={int(x_np.min())}, max={int(x_np.max())})."
+        )
+
+    x_tensor = torch.tensor(x_np, dtype=torch.long, device=device)
+
+    t0 = time.perf_counter()
+    with torch.no_grad():
+        logits = model(x_tensor)
+        logits_np = logits.detach().cpu().numpy()
+        probs = _logits_to_malware_prob(logits_np)
+    load_report["forward_only_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
+    load_report["output_logits_ndim"] = int(logits_np.ndim)
+
+    st.session_state["dl_load_report"] = load_report
+    apk_prob = float(np.mean(probs))
+    trunc_note = " | chỉ xét 128 token đầu (no windowing)" if (not windowing and max_length == 128) else ""
+    status = (
+        f"Checkpoint [{ckpt_tier}] ({ckpt_path.name}) | "
+        f"data_status={data_status} (THỬ NGHIỆM){trunc_note}"
+    )
+    return 1 if apk_prob >= 0.5 else 0, apk_prob, status
 
 # =========================================================
 # 8. LOGIC PHÂN TÍCH
@@ -638,6 +935,7 @@ MODELS = {
 
 
 def parse_opcode_text(text):
+    """Tách chuỗi Dalvik Opcode đã chuẩn hóa (mỗi dòng 1 method, không dùng cho Smali thô)."""
     return [line.split() for line in text.splitlines() if line.strip()]
 
 
@@ -645,11 +943,13 @@ def load_from_file(file_name, raw_bytes):
     if file_name.lower().endswith(".apk"):
         return extract_opcode_methods_from_apk(raw_bytes)
     text = raw_bytes.decode("utf-8", errors="ignore")
-    return parse_opcode_text(text), "Tệp văn bản Opcode"
+    return parse_opcode_text(text), "Tệp văn bản Opcode đã chuẩn hóa"
 
 
 def run_analysis(load_fn, model_label):
     st.session_state.result = None
+    st.session_state.dl_load_report = None
+    st.session_state.model_provenance = None
     start_time = time.perf_counter()
 
     try:
@@ -671,13 +971,14 @@ def run_analysis(load_fn, model_label):
                 "status": status,
                 "source": source,
                 "model": model_label,
-                "simulated": ("Mô phỏng" in status or "Mô phỏng" in source),
+                "experimental": True,
                 "n_methods": len(methods),
                 "n_ops": sum(len(method) for method in methods),
                 "elapsed": time.perf_counter() - start_time,
             }
     except Exception as error:
         st.error(f"Không thể phân tích: {error}")
+        st.code(traceback.format_exc(), language="python")
 
 # =========================================================
 # 9. SIDEBAR
@@ -753,7 +1054,7 @@ def render_input_panel(model_label):
                 label_visibility="collapsed",
                 key="opcode_text",
             )
-            st.caption("Mỗi dòng là một method, các opcode cách nhau bằng khoảng trắng.")
+            st.caption("Mỗi dòng là một method Opcode đã chuẩn hóa (không phải mã Smali thô), cách nhau bằng khoảng trắng.")
 
             if st.button("🔍  Phân tích", type="primary", key="btn_text"):
                 if not text.strip():
@@ -761,7 +1062,7 @@ def render_input_panel(model_label):
                     st.warning("Vui lòng nhập chuỗi opcode trước khi phân tích.")
                 else:
                     run_analysis(
-                        lambda: (parse_opcode_text(text), "Nhập thủ công theo method"),
+                        lambda: (parse_opcode_text(text), "Nhập thủ công Opcode đã chuẩn hóa"),
                         model_label,
                     )
 
@@ -770,7 +1071,7 @@ def render_input_panel(model_label):
                 "Chọn tệp",
                 type=["apk", "txt"],
                 label_visibility="collapsed",
-                help="APK: phân tích tĩnh, không cài đặt hay thực thi. TXT: mỗi dòng là một method.",
+                help="APK: phân tích tĩnh qua worker. TXT: mỗi dòng là 1 method Opcode đã chuẩn hóa.",
             )
             raw_bytes = None
             if uploaded is not None:
@@ -787,7 +1088,7 @@ def render_input_panel(model_label):
 def verdict_kind(result):
     if result is None:
         return "idle"
-    if result["simulated"]:
+    if result.get("experimental", True):
         return "warn"
     return "bad" if result["label"] == 1 else "safe"
 
@@ -816,16 +1117,16 @@ def render_result_panel(result):
     if kind == "idle":
         title = "Chưa có kết quả"
         sub = "Nhập dữ liệu rồi bấm Phân tích"
-    elif kind == "safe":
-        title = "An toàn"
-        sub = "Chương trình không phải là mã độc"
+    elif kind == "warn":
+        guess = "nghi mã độc (thử nghiệm)" if result["label"] == 1 else "nghi an toàn (thử nghiệm)"
+        title = "Kết quả thử nghiệm"
+        sub = f"Chưa xác nhận bằng tập APK thật ({guess})"
     elif kind == "bad":
         title = "Mã độc"
         sub = "Phát hiện dấu hiệu mã độc"
     else:
-        guess = "nghi là mã độc" if result["label"] == 1 else "có vẻ an toàn"
-        title = "Mô phỏng"
-        sub = f"Kết quả minh họa ({guess}), chưa có mô hình thật"
+        title = "An toàn"
+        sub = "Chương trình không phải là mã độc"
 
     color = VERDICT_COLORS[kind]
 
@@ -869,16 +1170,24 @@ def render_result_panel(result):
 
 def _render_dl_load_report():
     report = st.session_state.get("dl_load_report")
-    if not report:
+    prov = st.session_state.get("model_provenance")
+    if not report and not prov:
         return
-    with st.expander("Log n\u1ea1p state_dict (DL)", expanded=False):
-        st.json(report)
+    with st.expander("Log nạp mô hình & nguồn dữ liệu", expanded=False):
+        if report:
+            st.json(report)
+        if prov:
+            st.json(prov)
 
 
 def render_analysis_page(model_label):
     page_header(
         "Phát hiện mã độc dựa trên chuỗi Opcode",
         "Nhập chuỗi opcode hoặc tải file để phân tích và xác định chương trình có phải là mã độc hay không.",
+    )
+    st.warning(
+        "Cảnh báo thử nghiệm: Chưa có checkpoint được huấn luyện và xác nhận trên tập APK thật. "
+        "Mọi kết quả hiển thị chỉ mang tính thử nghiệm; DL dùng max_length=128, windowing=False, truncation=head."
     )
     col_input, col_result = st.columns(2, gap="large")
     with col_input:
@@ -892,19 +1201,13 @@ def render_analysis_page(model_label):
 # =========================================================
 
 def _find_stats_csv():
-    candidates = [
-        (ROOT_DIR / "comparison" / "output_real" / "unified_model_comparison.csv", ROOT_DIR / "comparison" / "output_real"),
-        (ROOT_DIR / "results" / "comparison" / "unified_model_comparison.csv", ROOT_DIR / "results" / "comparison"),
-        (ROOT_DIR / "comparison" / "output_real" / "comparison_results.csv", ROOT_DIR / "comparison" / "output_real"),
-        (ROOT_DIR / "comparison" / "output" / "comparison_results.csv", ROOT_DIR / "comparison" / "output"),
-        (ROOT_DIR / "Android-Malware-DL-Baseline" / "results" / "model_comparison.csv", ROOT_DIR / "Android-Malware-DL-Baseline" / "results"),
-        (ROOT_DIR / "Android-Malware-ML-Baseline" / "results" / "baseline_validation.csv", ROOT_DIR / "Android-Malware-ML-Baseline" / "results"),
-    ]
-    for csv_path, folder in candidates:
-        if csv_path.exists():
-            return csv_path, folder
-    return None, (ROOT_DIR / "comparison" / "output_real")
+    stats_dir = ROOT_DIR / "comparison" / "output_real"
+    csv_path = stats_dir / "unified_model_comparison.csv"
 
+    if csv_path.exists():
+        return csv_path, stats_dir
+
+    return None, stats_dir
 
 def render_stats_page():
     csv_file, stats_dir = _find_stats_csv()
@@ -912,8 +1215,18 @@ def render_stats_page():
 
     page_header(
         "Thống kê và so sánh mô hình",
-        f"Bảng và biểu đồ được đọc từ thư mục {rel_dir.as_posix()}.",
+        "Đối chiếu LR, BiLSTM và Transformer theo tệp kết quả thực nghiệm (bộ 120 chuỗi giả lập, tập kiểm thử 20 mẫu).",
     )
+    st.caption(f"Thư mục kết quả: `{rel_dir.as_posix()}`.")
+    st.info(
+        "Nguồn APK kiểm tra: F-Droid.apk chỉ được sử dụng để kiểm tra "
+        "quy trình trích xuất tĩnh Dalvik Opcode bằng Androguard. "
+        "APK này không phải tập dữ liệu huấn luyện hoặc kiểm thử dùng "
+        "để tính các chỉ số LR, BiLSTM và Transformer. "
+        "Kết quả DL được đánh giá trên 120 chuỗi opcode giả lập; "
+        "nguồn dữ liệu ML chưa được xác minh độc lập."
+    )
+
 
     if csv_file is None:
         with st.container(border=True, key="panel_stats_empty"):
@@ -929,40 +1242,80 @@ def render_stats_page():
         return
 
     with st.container(border=True, key="panel_stats_table"):
-        panel_title(f"Bảng kết quả thực nghiệm ({csv_file.name})", "📋")
-        st.dataframe(df_comp, hide_index=True)
+        panel_title(f"Bảng kết quả thực nghiệm mô phỏng/chưa xác minh ({csv_file.name})", "📋")
+        st.dataframe(df_comp, hide_index=True, width="stretch")
+        st.caption(
+            "BiLSTM và Transformer: đánh giá trên 120 chuỗi opcode giả lập "
+            "(80 train, 20 validation, 20 test). "
+            "LR: nguồn dữ liệu huấn luyện và kiểm thử chưa được xác minh độc lập. "
+            "Không sử dụng các chỉ số này để kết luận hiệu năng trên APK thực tế."
+        )
 
     st.write("")
 
-    chart_candidates = [
-        ("comparison_metrics.png", "So sánh các chỉ số đánh giá mô hình"),
+    overview_candidates = [
+        ("comparison_metrics.png", "So sánh hiệu năng mô hình (Accuracy, Precision, Recall, F1)"),
         ("metrics_comparison.png", "So sánh Accuracy, Precision, Recall và F1-score"),
         ("inference_time_comparison.png", "So sánh thời gian suy luận trung bình"),
-        ("bilstm_confusion_matrix.png", "Confusion Matrix - BiLSTM"),
-        ("transformer_confusion_matrix.png", "Confusion Matrix - Transformer"),
     ]
-    charts = []
-    seen = set()
-    search_dirs = [
-        stats_dir,
+    cm_candidates = [
+        ("bilstm_confusion_matrix.png", "Ma trận nhầm lẫn - BiLSTM"),
+        ("transformer_confusion_matrix.png", "Ma trận nhầm lẫn - Transformer"),
+    ]
+    overview_dirs = [
         ROOT_DIR / "comparison" / "output_real",
-        ROOT_DIR / "results" / "comparison",
+    ]
+
+    cm_dirs = [
         ROOT_DIR / "Android-Malware-DL-Baseline" / "results" / "figures",
     ]
-    for folder in search_dirs:
-        for fname, caption in chart_candidates:
-            p = folder / fname
-            if p.exists() and fname not in seen:
-                charts.append((p, caption))
-                seen.add(fname)
 
-    if charts:
-        cols = st.columns(min(2, len(charts)), gap="large")
-        for idx, (path, caption) in enumerate(charts):
-            with cols[idx % len(cols)]:
-                st.image(str(path), caption=caption)
-    else:
+    def _collect(candidates, folders):
+        found = []
+        for folder in folders:
+            for fname, caption in candidates:
+                fp = folder / fname
+                if fp.exists():
+                    found.append((fp, caption))
+        return found
+
+    overview_charts = _collect(overview_candidates, overview_dirs)
+    cm_charts = _collect(cm_candidates, cm_dirs)
+
+    if overview_charts:
+        with st.container(border=True, key="panel_stats_charts"):
+            panel_title("Biểu đồ so sánh chỉ số & suy luận", "📈")
+            cols = st.columns(min(2, len(overview_charts)), gap="large")
+            for idx, (fp, caption) in enumerate(overview_charts):
+                with cols[idx % len(cols)]:
+                    st.image(str(fp), caption=caption, width="stretch")
+
+    if cm_charts:
+        st.write("")
+        with st.container(border=True, key="panel_stats_cm"):
+            panel_title("Ma trận nhầm lẫn trên tập kiểm thử", "🧩")
+            cols = st.columns(min(2, len(cm_charts)), gap="large")
+            for idx, (fp, caption) in enumerate(cm_charts):
+                with cols[idx % len(cols)]:
+                    st.image(str(fp), caption=caption, width="stretch")
+
+    if not overview_charts and not cm_charts:
         st.info("Chưa có biểu đồ so sánh trong thư mục kết quả.")
+
+    ml_val_csv = ML_DIR / "results" / "baseline_validation.csv"
+    st.write("")
+    with st.expander(
+        "Kết quả validation ML (nguồn dữ liệu chưa xác minh độc lập)",
+        expanded=False
+    ):
+        if ml_val_csv.exists():
+            try:
+                st.dataframe(pd.read_csv(ml_val_csv), hide_index=True, width="stretch")
+                st.caption(f"Nguồn: `{ml_val_csv.relative_to(ROOT_DIR).as_posix()}`")
+            except Exception as error:
+                st.warning(f"Không đọc được {ml_val_csv.name}: {error}")
+        else:
+            st.info("Chưa có file `Android-Malware-ML-Baseline/results/baseline_validation.csv` (đã loại bỏ bảng viết cứng).")
 
 # =========================================================
 # 12. TRANG GIỚI THIỆU
@@ -977,16 +1330,15 @@ def render_about_page():
         panel_title("Cách hệ thống hoạt động", "ℹ️")
         st.markdown(
             """
-1. **Đầu vào:** tệp APK hoặc chuỗi Dalvik Opcode (mỗi dòng là một method).
-2. **Trích xuất:** lấy chuỗi opcode của từng method từ DEX bằng Androguard.
+1. **Đầu vào:** tệp APK hoặc chuỗi Dalvik Opcode đã chuẩn hóa (mỗi dòng là một method).
+2. **Trích xuất:** chạy worker riêng để lấy chuỗi opcode từ DEX bằng Androguard.
 3. **Mã hóa:** chuyển chuỗi opcode thành đặc trưng cho từng mô hình.
-4. **Phân loại:** mô hình trả về nhãn **An toàn** hoặc **Mã độc** kèm độ tin cậy.
+4. **Phân loại:** trả về kết quả thử nghiệm kèm độ tin cậy và metadata nạp mô hình.
 
 **Các mô hình:** ML Baseline (TF-IDF + Chi²), BiLSTM và Transformer.
 
 **Lưu ý:** hệ thống chỉ phân tích tĩnh, không cài đặt hay thực thi APK.
-Kết quả gắn nhãn *Mô phỏng* chỉ để minh họa giao diện, không phải dự đoán
-từ mô hình đã huấn luyện.
+Khi chưa có checkpoint huấn luyện và kiểm chứng trên tập APK thật, mọi kết quả đều là **thử nghiệm**.
             """
         )
         st.caption("Bài tập lớn An ninh mạng - HAUI")

@@ -199,14 +199,17 @@ def main():
         raise
 
     except BaseException as error:
-        traceback.print_exc()
+        error_traceback = traceback.format_exc()
+
+        print(error_traceback, file=sys.stderr)
 
         try:
             write_result(
                 out_path,
                 {
                     "ok": False,
-                    "error": type(error).__name__,
+                    "error": f"{type(error).__name__}: {error}",
+                    "traceback": error_traceback,
                 },
             )
         except Exception:
