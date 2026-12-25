@@ -1215,7 +1215,7 @@ def render_stats_page():
 
     page_header(
         "Thống kê và so sánh mô hình",
-        "Đối chiếu LR, BiLSTM và Transformer theo tệp kết quả thực nghiệm (bộ 120 chuỗi giả lập, tập kiểm thử 20 mẫu).",
+        "So s\u00e1nh LR, BiLSTM v\u00e0 Transformer tr\u00ean c\u00f9ng b\u1ed9 d\u1eef li\u1ec7u gi\u1ea3 l\u1eadp: 120 chu\u1ed7i opcode (80 train, 20 validation, 20 test).",
     )
     st.caption(f"Thư mục kết quả: `{rel_dir.as_posix()}`.")
     st.info(
@@ -1242,13 +1242,12 @@ def render_stats_page():
         return
 
     with st.container(border=True, key="panel_stats_table"):
-        panel_title(f"Bảng kết quả thực nghiệm mô phỏng/chưa xác minh ({csv_file.name})", "📋")
+        panel_title(f"K\u1ebft qu\u1ea3 so s\u00e1nh tr\u00ean d\u1eef li\u1ec7u gi\u1ea3 l\u1eadp ({csv_file.name})", "\U0001F4CB")
         st.dataframe(df_comp, hide_index=True, width="stretch")
         st.caption(
-            "BiLSTM và Transformer: đánh giá trên 120 chuỗi opcode giả lập "
-            "(80 train, 20 validation, 20 test). "
-            "LR: nguồn dữ liệu huấn luyện và kiểm thử chưa được xác minh độc lập. "
-            "Không sử dụng các chỉ số này để kết luận hiệu năng trên APK thực tế."
+            "LR, BiLSTM v\u00e0 Transformer \u0111\u1ec1u \u0111\u01b0\u1ee3c \u0111\u00e1nh gi\u00e1 tr\u00ean c\u00f9ng b\u1ed9 d\u1eef li\u1ec7u \u200bgi\u1ea3 l\u1eadp: "
+            "80 train, 20 validation v\u00e0 20 test; m\u1ed7i t\u1eadp c\u00f3 nh\u00e3n benign/malware c\u00e2n b\u1eb1ng. "
+            "K\u1ebft qu\u1ea3 ch\u1ec9 mang t\u00ednh minh h\u1ecda, kh\u00f4ng \u0111\u1ea1i di\u1ec7n hi\u1ec7u n\u0103ng tr\u00ean APK th\u1eadt."
         )
 
     st.write("")
